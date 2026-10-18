@@ -33,6 +33,9 @@ import sys
 
 _PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.join(_PROJECT_DIR, "KirikoBot")
+if not os.path.isdir(APP_DIR):
+    # 在容器里跑的情况：脚本被放进 /app，代码和数据库就在当前目录
+    APP_DIR = _PROJECT_DIR
 DB_PATH = os.getenv("KIRIKO_DB") or os.path.join(APP_DIR, "robot.db")
 
 sys.path.insert(0, APP_DIR)
