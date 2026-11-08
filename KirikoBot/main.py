@@ -1473,6 +1473,10 @@ def serve_sticker(filename: str):
     return send_from_directory(STICKER_DIR, filename)
 
 # ── DSH (DeepSeek Harness) Console APIs ───────────────
+from dsh_client import get_dsh_web_daemon
+daemon = get_dsh_web_daemon()
+daemon.start()
+
 @app.route("/api/dsh/status")
 def api_dsh_status():
     """获取 DSH 运行时状态、版本、配置与工作区概览。"""
@@ -1509,7 +1513,10 @@ def api_dsh_status():
         "patch_file": patch_file,
         "timeout": Config.DSH_TIMEOUT,
         "sessions": sessions,
+        "web_token": daemon.get_token(),
+        "web_port": daemon.port
     })
+
 
 
 @app.route("/api/dsh/plugins")
