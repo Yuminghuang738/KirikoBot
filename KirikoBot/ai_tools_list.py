@@ -216,21 +216,6 @@ class AiTools:
                         "type": "string",
                         "description": "要念出来的话。口语化、简短，不要颜文字、不要表情符号、不要书面语",
                     },
-                    "voice": {
-                        "type": "string",
-                        "description": (
-                            "音色。默认 lucy-voice-f38（傲娇少女，就是你平时说话的声音）。"
-                            "f38=傲娇少女，xueling=元气少女，female1=邻家小妹，f36=温柔妹妹，"
-                            "f37=文艺少女，f34=书香少女，female2=暖心姐姐，suxinjiejie=酥心御姐。"
-                            "搞怪时可以故意用 houge=猴哥 或 laibixiaoxin=小新（偶尔一次就好）"
-                        ),
-                        "enum": [
-                            "lucy-voice-f38", "lucy-voice-xueling", "lucy-voice-female1",
-                            "lucy-voice-f36", "lucy-voice-f37", "lucy-voice-f34",
-                            "lucy-voice-female2", "lucy-voice-suxinjiejie",
-                            "lucy-voice-houge", "lucy-voice-laibixiaoxin",
-                        ],
-                    },
                 },
                 "required": ["text"],
             },
