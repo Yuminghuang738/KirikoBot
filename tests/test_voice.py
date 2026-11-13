@@ -41,7 +41,7 @@ class FakeLLBot:
 
 
 class Robot:
-    msg_type, group_id, user_id, user_name = "group", "g1", "u1", "小明"
+    msg_type, group_id, user_id, user_name = "group", "765242634", "u1", "小明"
 
 
 class PrivateRobot(Robot):
