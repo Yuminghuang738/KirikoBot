@@ -427,6 +427,7 @@ def run(cases: list[dict[str, Any]], db_path: str, limit: int | None = None,
         "dry_run": dry_run,
         "db": Path(db_path).name,
         "results": results,
+        "new_result_count": len(results) - len(done_entries),
         "summary": summary_stats,
         "usage": usage,
         "token_cost": token_cost,
@@ -617,8 +618,8 @@ def main(argv: list[str] | None = None) -> int:
     jsonl = args.jsonl or (str(out) + ".jsonl")
     payload = run(cases, args.db, limit=args.limit or None, dry_run=args.dry_run,
                   jsonl_path=jsonl, resume=args.resume)
-    if args.resume and not payload["results"]:
-        print("checkpoint 里所有 case 都已完成，本次没有新结果；不覆盖 out 文件")
+    if args.resume and payload["new_result_count"] == 0:
+        print("checkpoint 已覆盖全部 case，本次没有新结果；不覆盖 out 文件")
         return 0
     out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     print_summary(payload["summary"])
