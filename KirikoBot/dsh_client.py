@@ -8,8 +8,11 @@ import time
 import json
 import logging
 import os
+import re
 import shutil
+import socket
 import subprocess
+import threading
 from typing import Any
 
 from config import Config
@@ -321,3 +324,113 @@ class DshClient:
         except Exception as e:
             logger.exception("执行 DSH 初始化任务失败")
             return f"执行超级大脑任务失败：{e}"
+
+
+class DshWebDaemon:
+    """管理在后台常驻运行的 DSH 官方原生 Web UI 实例。"""
+
+    def __init__(self, port: int = 3085) -> None:
+        self.port = port
+        self.proc: subprocess.Popen | None = None
+        self.token: str | None = None
+        self._lock = threading.Lock()
+        self._started = False
+
+    def start(self) -> None:
+        """在后台线程中启动并保持 DSH Web 服务。"""
+        with self._lock:
+            if self._started:
+                return
+            self._started = True
+
+        t = threading.Thread(target=self._run_loop, daemon=True, name="DshWebDaemon")
+        t.start()
+
+    def _get_local_ip(self) -> str:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except Exception:
+            return "127.0.0.1"
+
+    def _run_loop(self) -> None:
+        dsh_bin = shutil.which("dsh")
+        if not dsh_bin or not Config.DSH_ENABLED:
+            logger.info("DshWebDaemon 未启动：dsh 命令不可用或未启用")
+            return
+
+        api_key = _resolve_dsh_api_key()
+        if not api_key:
+            logger.info("DshWebDaemon 未启动：未检测到有效 API 密钥")
+            return
+
+        workspace = os.path.abspath(Config.DSH_WORKSPACE_DIR)
+        os.makedirs(workspace, exist_ok=True)
+        patch_path = ensure_dsh_patch_file(workspace)
+
+        ip = self._get_local_ip()
+        cmd = [
+            dsh_bin, "--profile", "web",
+            "--host", ip,
+            "--port", str(self.port),
+            "--no-open",
+            "--trusted-host", "100.93.52.78",
+            "--trusted-host", f"100.93.52.78:{self.port}",
+            "--trusted-host", "localhost",
+            "--trusted-host", f"localhost:{self.port}",
+            "--trusted-host", ip,
+            "--trusted-host", f"{ip}:{self.port}",
+        ]
+
+        env = os.environ.copy()
+        env["DEEPSEEK_API_KEY"] = api_key
+        if "HOME" not in env or env["HOME"] == "/":
+            env["HOME"] = "/home/appuser"
+        if patch_path and os.path.exists(patch_path):
+            env["DSH_PATCH_PATH"] = patch_path
+
+        # 过滤干扰代理
+        for proxy_var in ("all_proxy", "ALL_PROXY", "http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"):
+            env.pop(proxy_var, None)
+
+        logger.info("DshWebDaemon 正在启动 DSH Web 界面 (端口 %d)...", self.port)
+
+        try:
+            self.proc = subprocess.Popen(
+                cmd,
+                cwd=workspace,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+
+            # 读取首屏输出，提取带 token 的登录 URL
+            for line in self.proc.stdout:
+                line_str = line.strip()
+                if line_str:
+                    logger.debug("dsh web out: %s", line_str)
+                    m = re.search(r"token=([A-Za-z0-9_-]+)", line_str)
+                    if m:
+                        with self._lock:
+                            self.token = m.group(1)
+                        logger.info("DshWebDaemon 成功提取到 Web 认证令牌: %s", self.token[:8] + "...")
+
+            self.proc.wait()
+            logger.warning("DshWebDaemon 退出，返回码: %s", self.proc.returncode)
+        except Exception:
+            logger.exception("DshWebDaemon 运行发生异常")
+
+    def get_token(self) -> str | None:
+        with self._lock:
+            return self.token
+
+
+_web_daemon: DshWebDaemon | None = None
+
+
+def get_dsh_web_daemon() -> DshWebDaemon:
+    global _web_daemon
+    if _web_daemon is None:
+        _web_daemon = DshWebDaemon()
+    return _web_daemon
