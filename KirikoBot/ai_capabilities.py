@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 import antigravity_provider
 from config import Config
@@ -30,11 +30,7 @@ class Capabilities:
 
     name: str
     supports_tools: bool = True
-    supports_vision: bool = True
     supports_balance: bool = False
-    # 有没有 DeepSeek 的 `/v1/tools/search`（搜索结果 + 正文一次拿到）。
-    # 这是服务端的私有端点，不是 OpenAI 协议的一部分，换一家就没有。
-    supports_search: bool = False
     # 响应里的 reasoning_content 是否能在 follow-up 请求里原样带回去
     supports_reasoning_passthrough: bool = False
     # 「关掉思考」在 reasoning_effort 里的取值（DeepSeek 是 "none"）。
@@ -47,9 +43,7 @@ class Capabilities:
 DEEPSEEK = Capabilities(
     name="deepseek",
     supports_tools=True,
-    supports_vision=True,
     supports_balance=True,
-    supports_search=True,
     supports_reasoning_passthrough=True,
     # 实测：none 等同 thinking:{"type":"disabled"}，真关思考。
     reasoning_off_value="none",
@@ -62,9 +56,7 @@ DEEPSEEK = Capabilities(
 OPENAI_COMPAT = Capabilities(
     name="openai",
     supports_tools=True,
-    supports_vision=True,
     supports_balance=False,
-    supports_search=False,
     supports_reasoning_passthrough=False,
     reasoning_off_value=None,
     supports_reasoning_effort=True,
@@ -73,7 +65,6 @@ OPENAI_COMPAT = Capabilities(
 ANTIGRAVITY = Capabilities(
     name="antigravity",
     supports_tools=True,
-    supports_vision=True,
     supports_balance=False,
     supports_reasoning_passthrough=False,
     # SDK 自己管思考档，不走 HTTP payload。
@@ -119,22 +110,30 @@ def current() -> Capabilities:
     return for_provider(active_provider_name())
 
 
-# ── 工具按能力过滤 ────────────────────────────────────────
-# 工具名 → 需要的 Capabilities 字段。没列在这里的工具一律可用。
-# 这张表是「模型看不到就调不了」的闸门：光声明能力不筛 schema，模型照样会
-# 去调一个调不通的工具，然后把错误当答案讲给用户。`check_balance` 就是现成
-# 的例子——切到不支持余额查询的后端后，它查回来的还是 DeepSeek 的余额，而
-# 对话已经跑在另一家上了，等于给用户看假数据。
+# ── 工具可见性 ────────────────────────────────────────────
+# 两张表回答两个不同的问题，**不要混**：
+#   TOOL_CAPABILITY —— 「换一家后端还能用吗」，查 Capabilities；
+#   TOOL_READINESS  —— 「这套配置配好了吗」，查 Config，与 provider 无关。
+#
+# 混过的后果是可见性跟着**错的对象**走。`web_search` 原来挂在 provider 的
+# `supports_search` 上，于是「用户把主对话切到 Gemini + 搜索已经配好」这一行
+# 变成隐藏——搜索明明打的是 DeepSeek 的端点，跟对话后端一点关系都没有。
+# 能力位建模的是「这家厂商有没有这个端点」，而可换性的要点恰恰是搜索**不跟着
+# 对话后端换**，所以它只该问「搜索服务自己配没配」。
 TOOL_CAPABILITY: dict[str, str] = {
     "check_balance": "supports_balance",
-    # 搜索是 DeepSeek 私有的 `/v1/tools/search`，走 OpenAI 兼容档的网关没有它。
-    # 声明了能力却不摘工具，模型照样会去调，然后拿到一句「搜索没成」。
-    "web_search": "supports_search",
+}
+
+TOOL_READINESS: dict[str, Callable[[], bool]] = {
+    "web_search": Config.search_configured,
 }
 
 
 def tool_allowed(tool_name: str, caps: Capabilities | None = None) -> bool:
-    """这个工具在当前 provider 下是否应该下发给模型。"""
+    """这个工具在当前配置下是否应该下发给模型。"""
+    ready = TOOL_READINESS.get(tool_name)
+    if ready is not None and not ready():
+        return False
     needed = TOOL_CAPABILITY.get(tool_name)
     if not needed:
         return True
@@ -143,7 +142,7 @@ def tool_allowed(tool_name: str, caps: Capabilities | None = None) -> bool:
 
 def filter_tools(tools: list[dict[str, Any]],
                  caps: Capabilities | None = None) -> list[dict[str, Any]]:
-    """去掉当前 provider 做不到的工具，保持原有顺序。"""
+    """去掉当前配置下用不了的工具，保持原有顺序。"""
     resolved = caps or current()
     return [
         t for t in tools

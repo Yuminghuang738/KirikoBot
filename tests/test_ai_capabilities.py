@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+import pytest
+
 import ai_capabilities
 import ai_server
 import antigravity_provider
@@ -357,11 +359,8 @@ def test_openai_tier_is_declared():
     caps = ai_capabilities.for_provider("openai")
     assert caps.name == "openai"
     assert caps.supports_tools is True
-    assert caps.supports_vision is True
     # 别家的余额接口形态各异，默认不假设支持
     assert caps.supports_balance is False
-    # `/v1/tools/search` 是 DeepSeek 私有端点，别家没有
-    assert caps.supports_search is False
     # 不回传 reasoning_content：严格实现会 400
     assert caps.supports_reasoning_passthrough is False
 
@@ -393,7 +392,6 @@ def test_switching_to_openai_selects_the_generic_tier(monkeypatch):
     assert caps.name == "openai"
     assert ai_capabilities.active_provider_name() == "openai"
     assert caps.supports_balance is False
-    assert caps.supports_search is False
     # 关思考只能靠「不下发」：别家不认 DeepSeek 的 "none"
     assert caps.reasoning_off_value is None
     assert ai_capabilities.reasoning_param(False, caps=caps) == {}
@@ -430,25 +428,45 @@ def test_openai_switch_is_actually_selected(monkeypatch):
 
     caps = ai_capabilities.current()
     assert caps.name == "openai", "AI_PROVIDER=openai 必须选中注册表里的 openai 档"
-    assert caps.supports_search is False, "网关没有 DeepSeek 的 /v1/tools/search"
     assert caps.supports_balance is False
 
 
-def test_search_tool_is_withheld_from_the_openai_tier(monkeypatch):
+@pytest.mark.parametrize(
+    "provider, search_key, visible",
+    [
+        # Aya 实跑的第四行：主对话切别家 + 搜索已配 → 必须可见。
+        # 这一行最要命：用户切了主对话，搜索本来配好了却被藏起来，等于白保。
+        ("openai", "sk-search", True),
+        ("openai", None, False),
+        ("deepseek", "sk-search", True),
+        # 反过来也不能白给：provider 支持搜索，但搜索服务没配 key，照样藏。
+        ("deepseek", None, False),
+    ],
+)
+def test_search_visibility_follows_the_search_config_not_the_provider(
+    monkeypatch, provider, search_key, visible
+):
+    """搜索的可见性问「搜索配好了吗」，不问「对话后端是哪家」。
+
+    `web_search` 打的是 DeepSeek 的 `/v1/tools/search`，地址和密钥都是独立配置
+    的，跟主对话的 provider 无关。挂在能力位上时，切 Gemini 就会把配好的搜索
+    一起藏掉（Aya 四行表里的第一行）。
+    """
+    monkeypatch.setattr(Config, "AI_PROVIDER", provider)
+    monkeypatch.setattr(Config, "SEARCH_API_KEY", search_key)
+    _fake_available(monkeypatch, False)
+
+    names = [t["function"]["name"] for t in ai_capabilities.filter_tools(
+        [_tool("web_search"), _tool("tarot")]
+    )]
+    assert ("web_search" in names) is visible
+
+
+def test_balance_visibility_still_follows_the_provider(monkeypatch):
+    """两个闸门是独立的：搜索看配置，余额看后端，不能互相带过去。"""
     monkeypatch.setattr(Config, "AI_PROVIDER", "openai")
+    monkeypatch.setattr(Config, "SEARCH_API_KEY", "sk-search")
     _fake_available(monkeypatch, False)
 
-    names = [t["function"]["name"] for t in ai_capabilities.filter_tools(
-        [_tool("web_search"), _tool("tarot"), _tool("check_balance")]
-    )]
-    assert names == ["tarot"]
-
-
-def test_deepseek_keeps_both_private_tools(monkeypatch):
-    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
-    _fake_available(monkeypatch, False)
-
-    names = [t["function"]["name"] for t in ai_capabilities.filter_tools(
-        [_tool("web_search"), _tool("check_balance")]
-    )]
-    assert names == ["web_search", "check_balance"]
+    assert ai_capabilities.tool_allowed("web_search") is True
+    assert ai_capabilities.tool_allowed("check_balance") is False

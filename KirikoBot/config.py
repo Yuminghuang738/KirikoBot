@@ -108,6 +108,23 @@ class Config:
         os.getenv("BALANCE_API_KEY"), url_configured=bool(BALANCE_API_URL)
     )
 
+    @classmethod
+    def search_configured(cls) -> bool:
+        """联网搜索能不能用：只看搜索服务自己配没配密钥。
+
+        **和 `AI_PROVIDER` 无关。** 搜索打的是 DeepSeek 的 `/v1/tools/search`，
+        地址由 `SEARCH_API_URL` 决定、密钥由 `SEARCH_API_KEY` / `DEEPSEEK_TOKEN`
+        决定，主对话跑在哪家后端后面都不影响它——这正是「主对话切 Gemini、
+        搜索仍打 DeepSeek」这个组合成立的前提。
+
+        工具的可见性挂在这里，不是挂 provider 的能力位：挂在能力位上，
+        用户把主对话切到别家网关之后，配好的搜索会被一起藏起来。
+
+        没 key 就没有可用结果（`web_search._search` 直接按 auth 失败返回），
+        所以「配好」= 有 key；地址有官方默认值，不需要额外判断。
+        """
+        return bool(str(cls.SEARCH_API_KEY or "").strip())
+
     # ── 旧变量名（deprecated，只读别名）────────────────
     # 值永远等于上面四项。留着的唯一原因是仓库里还有调用方没迁完
     # （balance_service / web_search / dsh_client）；新代码一律用 AI_*。
