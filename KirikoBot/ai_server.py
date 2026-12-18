@@ -18,16 +18,21 @@ from config import Config
 logger = logging.getLogger(__name__)
 
 
-def _thinking_extra(thinking: bool) -> dict[str, Any]:
-    """厂商私有的 `thinking` 字段：对方声明支持才下发。
+def _resolve_chat_url(base: str | None) -> str:
+    """把 AI_BASE_URL 归一化成完整的 chat/completions 地址。
 
-    DeepSeek 需要它——quick_chat 的注释记着，漏传会默认成 `high` effort，
-    vision / judge 这些本该关掉思考的调用会静默变贵；严格的 OpenAI 实现收到
-    这个字段会 400。所以按能力开关，不按厂商名。
+    允许四种写法，换网关时不用教用户填哪一种：
+      https://api.deepseek.com                    → …/chat/completions
+      https://host/v1                             → …/v1/chat/completions
+      https://host/v1/chat/completions            → 原样
+      https://host/v1/                             → …/v1/chat/completions
     """
-    if not ai_capabilities.current().supports_thinking_toggle:
-        return {}
-    return {"thinking": {"type": "enabled" if thinking else "disabled"}}
+    url = (base or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if url.endswith("/chat/completions"):
+        return url
+    return f"{url}/chat/completions"
 
 
 def quick_chat(
@@ -74,18 +79,16 @@ def quick_chat(
     payload: dict[str, Any] = {
         "messages": messages,
         "model": model or Config.AI_MODEL,
-        **_thinking_extra(thinking),
+        **ai_capabilities.reasoning_param(thinking),
         "max_tokens": max_tokens,
         "temperature": temperature,
         "stream": False,
     }
-    if thinking and ai_capabilities.current().supports_reasoning_effort:
-        payload["reasoning_effort"] = Config.AI_REASONING_EFFORT
 
     started = time.perf_counter()
     try:
         resp = requests.post(
-            Config.AI_BASE_URL,
+            _resolve_chat_url(Config.AI_BASE_URL),
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {Config.AI_API_KEY}",
@@ -170,7 +173,7 @@ class AiServer:
                 success: bool = True, error: str = "") -> None:
         ai_metrics.record(
             source=self.source, kind=kind, model=self.model_type,
-            group_id=self.group_id, provider=antigravity_provider.provider_label(),
+            group_id=self.group_id, provider=ai_capabilities.active_provider_name(),
             latency_ms=(time.perf_counter() - started) * 1000,
             usage=data, success=success, error=error,
         )
@@ -220,7 +223,8 @@ class AiServer:
                 {"content": self.user_text, "role": "user"},
             ],
             "model": self.model_type,
-            **_thinking_extra(self.thinking_type == "enabled"),
+            **ai_capabilities.reasoning_param(
+                self.thinking_type == "enabled", effort=self.reasoning_effort),
             "response_format": {"type": "text"},
             "max_tokens": 6000,
             "frequency_penalty": 0,
@@ -238,9 +242,6 @@ class AiServer:
         if ai_capabilities.current().supports_tools and self.tools:
             request_dict["tools"] = self.tools
             request_dict["tool_choice"] = "auto"
-        if self.thinking_type == "enabled" and ai_capabilities.current().supports_reasoning_effort:
-            # Only meaningful with thinking on; the API rejects/defaults otherwise.
-            request_dict["reasoning_effort"] = self.reasoning_effort
 
         headers = {
             "Content-Type": "application/json",
@@ -254,7 +255,7 @@ class AiServer:
         try:
             logger.debug("DeepSeek request: %s", json.dumps(request_dict, ensure_ascii=False))
             response = session.post(
-                Config.AI_BASE_URL,
+                _resolve_chat_url(Config.AI_BASE_URL),
                 headers=headers,
                 data=json.dumps(request_dict),
                 timeout=Config.REQUEST_TIMEOUT,
@@ -394,7 +395,8 @@ class AiServer:
         request_dict: dict[str, Any] = {
             "messages": follow_up_messages,
             "model": self.model_type,
-            **_thinking_extra(self.thinking_type == "enabled"),
+            **ai_capabilities.reasoning_param(
+                self.thinking_type == "enabled", effort=self.reasoning_effort),
             "max_tokens": 6000,
             "frequency_penalty": 0,
             "presence_penalty": 0,
@@ -402,8 +404,6 @@ class AiServer:
             "top_p": 0.9,
             "stream": False,
         }
-        if self.thinking_type == "enabled" and ai_capabilities.current().supports_reasoning_effort:
-            request_dict["reasoning_effort"] = self.reasoning_effort
 
         headers = {
             "Content-Type": "application/json",
@@ -417,7 +417,7 @@ class AiServer:
         try:
             logger.debug("Follow-up request: %s", json.dumps(request_dict, ensure_ascii=False))
             response = session.post(
-                Config.AI_BASE_URL,
+                _resolve_chat_url(Config.AI_BASE_URL),
                 headers=headers,
                 data=json.dumps(request_dict),
                 timeout=Config.REQUEST_TIMEOUT,
@@ -535,14 +535,14 @@ class AiServer:
             "temperature": temperature,
             # Image understanding / sticker tagging needs no chain-of-thought;
             # leaving it on would silently run at the default `high` effort.
-            **_thinking_extra(False),
+            **ai_capabilities.reasoning_param(False),
         }
 
         session = AiServer._create_session()
         started = time.perf_counter()
         try:
             resp = session.post(
-                Config.AI_BASE_URL,
+                _resolve_chat_url(Config.AI_BASE_URL),
                 headers={
                     "Content-Type": "application/json",
                     "Authorization": f"Bearer {Config.AI_API_KEY}",

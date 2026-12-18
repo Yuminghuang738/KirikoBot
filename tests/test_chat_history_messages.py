@@ -103,3 +103,46 @@ def test_load_history_swallows_db_errors():
             raise RuntimeError("db down")
 
     assert load_history(BrokenDB(), "u1", "g1") == []
+
+
+# ── explain_self：上一轮是谁说的 ──────────────────────────
+# 用户查日志第一眼想知道的就是这个；回落时更要能一眼看出「为什么今天变笨了」。
+
+def test_last_turn_carries_provider_and_model(db_file):
+    from database_manager import DatabaseManager
+
+    db = DatabaseManager(db_file)
+    db.deposit_chat_history("assistant", "u1", "g1", "你好呀", "", "", "想了下",
+                            provider="deepseek", model="deepseek-v4.1-flash-1214")
+
+    last = db.get_last_bot_turn("u1", "g1")
+    assert last["provider"] == "deepseek"
+    assert last["model"] == "deepseek-v4.1-flash-1214"
+
+
+def test_explain_self_shows_the_model_line(db_file):
+    from database_manager import DatabaseManager
+    from ai_tools import ExplainSelfTool
+
+    db = DatabaseManager(db_file)
+    db.deposit_chat_history("assistant", "u1", "g1", "你好呀", "", "", "",
+                            provider="gemini", model="gemini-4-helium")
+
+    out = ExplainSelfTool(db, None)._render(db.get_last_bot_turn("u1", "g1"))
+    assert "模型：" in out
+    assert "Gemini 4 Helium" in out
+    assert "gemini-4-helium" in out
+    # 模型那节必须挨着时间，不能埋到最底下
+    assert out.index("模型：") < out.index("思维链原文")
+
+
+def test_explain_self_omits_the_model_line_for_old_rows(db_file):
+    """老数据两列都是空的：整段省略，不印「模型：（空）」。"""
+    from database_manager import DatabaseManager
+    from ai_tools import ExplainSelfTool
+
+    db = DatabaseManager(db_file)
+    db.deposit_chat_history("assistant", "u1", "g1", "你好呀", "", "", "")
+
+    out = ExplainSelfTool(db, None)._render(db.get_last_bot_turn("u1", "g1"))
+    assert "模型：" not in out

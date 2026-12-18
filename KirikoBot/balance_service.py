@@ -16,6 +16,17 @@ class BalanceService:
     TIMEOUT = 10
 
     @staticmethod
+    def balance_url() -> str:
+        """余额地址：BALANCE_API_URL → 旧 DEEPSEEK_API 推出的根 → 默认地址。
+
+        和搜索一样，**不跟随 AI_BASE_URL**：余额接口不是 OpenAI 协议的一部分，
+        换对话后端不代表人家也有 `/user/balance`。
+        """
+        if Config.BALANCE_API_URL:
+            return Config.BALANCE_API_URL
+        return Config.BALANCE_DEFAULT_URL
+
+    @staticmethod
     def _create_session() -> requests.Session:
         session = requests.Session()
         from requests.adapters import HTTPAdapter, Retry
@@ -33,13 +44,13 @@ class BalanceService:
         """Query DeepSeek balance. Returns dict with balance info or error."""
         headers = {
             "Accept": "application/json",
-            "Authorization": f"Bearer {Config.DEEPSEEK_TOKEN}",
+            "Authorization": f"Bearer {Config.BALANCE_API_KEY}",
         }
 
         session = self._create_session()
         try:
             r = session.get(
-                "https://api.deepseek.com/user/balance",
+                BalanceService.balance_url(),
                 headers=headers,
                 timeout=self.TIMEOUT,
             )

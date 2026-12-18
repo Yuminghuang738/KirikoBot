@@ -34,9 +34,9 @@ class FakeResp:
 @pytest.fixture
 def ws(monkeypatch):
     """一个带着 token、不会真发请求的 WebSearch。"""
-    monkeypatch.setattr(web_search.Config, "DEEPSEEK_TOKEN", "test-key", raising=False)
+    monkeypatch.setattr(web_search.Config, "SEARCH_API_KEY", "test-key", raising=False)
     monkeypatch.setattr(
-        web_search.Config, "DEEPSEEK_API",
+        web_search.Config, "SEARCH_API_URL",
         "https://api.deepseek.com/chat/completions", raising=False,
     )
     return WebSearch()
@@ -57,9 +57,9 @@ def _patch_post(monkeypatch, resp):
 
 class TestEndpoint:
     def test_base_url_strips_the_chat_path(self, monkeypatch):
-        """ .env 里 DEEPSEEK_API 是完整的 chat/completions 地址，要剥成根。 """
+        """SEARCH_API_URL 是完整的 chat/completions 地址时，要剥成根。"""
         monkeypatch.setattr(
-            web_search.Config, "DEEPSEEK_API",
+            web_search.Config, "SEARCH_API_URL",
             "https://api.deepseek.com/chat/completions", raising=False,
         )
         assert WebSearch._base_url() == "https://api.deepseek.com"
@@ -67,14 +67,14 @@ class TestEndpoint:
 
     def test_a_custom_gateway_is_respected(self, monkeypatch):
         monkeypatch.setattr(
-            web_search.Config, "DEEPSEEK_API",
+            web_search.Config, "SEARCH_API_URL",
             "https://my-gateway.example/v1/chat/completions", raising=False,
         )
         assert WebSearch.search_url() == "https://my-gateway.example/v1/tools/search"
 
     def test_it_tolerates_a_trailing_slash(self, monkeypatch):
         monkeypatch.setattr(
-            web_search.Config, "DEEPSEEK_API", "https://api.deepseek.com/", raising=False,
+            web_search.Config, "SEARCH_API_URL", "https://api.deepseek.com/", raising=False,
         )
         assert WebSearch.search_url() == "https://api.deepseek.com/v1/tools/search"
 
@@ -96,7 +96,7 @@ class TestRequest:
         assert calls[0]["url"].endswith("/v1/tools/search")
 
     def test_a_missing_token_never_hits_the_network(self, ws, monkeypatch):
-        monkeypatch.setattr(web_search.Config, "DEEPSEEK_TOKEN", "", raising=False)
+        monkeypatch.setattr(web_search.Config, "SEARCH_API_KEY", "", raising=False)
         calls = _patch_post(monkeypatch, FakeResp(payload={"results": []}))
         assert ws._search("x") == []
         assert calls == [], "没配 key 就不该发请求"
@@ -285,3 +285,37 @@ class TestSynthesisSpeed:
         import ai_tools_list
         src = open(ai_tools_list.__file__, encoding="utf-8").read()
         assert "年份必须写用户消息里「当前时间」的那一年" in src
+
+
+    def test_search_does_not_follow_the_chat_endpoint(self, monkeypatch):
+        """`AI_BASE_URL` 指到别家时，搜索仍打 DeepSeek。
+
+        对话地址和搜索地址是两件事：换一家对话后端不代表它也有
+        `/v1/tools/search`。跟着走会静默打到不存在的接口——正是本 PR 要消灭的
+        失败模式。
+        """
+        monkeypatch.setattr(web_search.Config, "SEARCH_API_URL", "", raising=False)
+        monkeypatch.setattr(
+            web_search.Config, "AI_BASE_URL",
+            "https://generativelanguage.googleapis.com/v1beta/openai", raising=False,
+        )
+        url = WebSearch.search_url()
+        assert url == "https://api.deepseek.com/v1/tools/search"
+        # Aya 的复现：绝不能拼成 …/v1beta/openai/v1/tools/search（那个地址不存在）
+        assert "v1beta" not in url and "generativelanguage" not in url
+
+    def test_search_ignores_the_legacy_deepseek_env_too(self, monkeypatch):
+        """迁移时旧 `DEEPSEEK_API` 也被改成了新网关地址，同样不能跟。"""
+        monkeypatch.setattr(web_search.Config, "SEARCH_API_URL", "", raising=False)
+        monkeypatch.setattr(
+            web_search.Config, "DEEPSEEK_API",
+            "https://generativelanguage.googleapis.com/v1beta/openai", raising=False,
+        )
+        url = WebSearch.search_url()
+        assert url == "https://api.deepseek.com/v1/tools/search"
+        assert "v1beta" not in url
+
+    def test_gateway_key_is_not_used_against_the_default_search_endpoint(self, monkeypatch):
+        """地址是默认值时，不许拿网关的 key 去打 DeepSeek（会 401）。"""
+        monkeypatch.setattr(web_search.Config, "SEARCH_API_KEY", None, raising=False)
+        assert WebSearch._token() is None
