@@ -45,3 +45,46 @@ def test_doc_does_not_tell_people_to_use_a_missing_binary():
     text = _doc_text()
     assert "docker exec kirikobot sqlite3" not in text
     assert "docker exec kirikobot python3 -c" in text
+
+
+def test_doc_query_ignores_rows_older_than_ten_minutes(db_file):
+    """锁住时区：2.5 小时前的行不能出现在「最近十分钟」里。
+
+    只断言列名存在的话，`localtime` 丢了也照样绿——切完之后看到一条旧的
+    deepseek 行，会以为「没切过去」，其实是 UTC 窗口把 8 小时都算成了刚刚。
+    """
+    sql = _verification_sql()
+    with sqlite3.connect(db_file) as conn:
+        conn.execute(
+            "insert into ai_calls(timestamp, source, kind, model, provider) "
+            "values (datetime('now','localtime'), 'chat', 'chat', "
+            "'gemini-4-hydrogen', 'antigravity')"
+        )
+        conn.execute(
+            "insert into ai_calls(timestamp, source, kind, model, provider) "
+            "values (datetime('now','localtime','-150 minutes'), 'chat', 'chat', "
+            "'deepseek-flash', 'deepseek')"
+        )
+        rows = conn.execute(sql).fetchall()
+    assert rows == [("antigravity", "gemini-4-hydrogen", 1)]
+
+
+def test_doc_query_still_works_after_migrating_an_old_table(tmp_path):
+    """老库（ai_calls 没有 provider 列）跑一次迁移后，文档 SQL 仍要能跑。"""
+    from database_manager import DatabaseManager
+
+    path = str(tmp_path / "old.db")
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE ai_calls(id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "timestamp DATETIME DEFAULT (datetime('now','localtime')), "
+            "source TEXT DEFAULT '', kind TEXT DEFAULT 'chat', model TEXT DEFAULT '', "
+            "group_id TEXT DEFAULT '', prompt_tokens INTEGER DEFAULT 0, "
+            "completion_tokens INTEGER DEFAULT 0, reasoning_tokens INTEGER DEFAULT 0, "
+            "cache_hit_tokens INTEGER DEFAULT 0, cache_miss_tokens INTEGER DEFAULT 0, "
+            "output_tokens INTEGER DEFAULT 0, latency_ms REAL DEFAULT 0, "
+            "success INTEGER DEFAULT 1, error TEXT DEFAULT '')"
+        )
+    DatabaseManager(path)   # 触发 ALTER：补 provider 等新列
+    with sqlite3.connect(path) as conn:
+        conn.execute(_verification_sql()).fetchall()
