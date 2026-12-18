@@ -7,6 +7,11 @@
 # 流程：读 sub.url → 拉订阅 → （必要时）base64 解码 → subconverter 转 clash →
 #       抽出 proxies: 段 → 原子替换 nodes.yaml → 重启 proxy 容器。
 #
+# 已知限制：当前订阅是 36 条 vless（含 xhttp 等新传输），这台机器上的
+# tindy2013/subconverter 快照解析结果为 0（"No nodes were found!"），所以脚本
+# 会因 MIN_NODES 保护而**拒绝覆盖**旧的 nodes.yaml——这是设计意图，不是故障。
+# 换一个能解析这些传输的转换器后，先用 --dry-run 确认节点数，再让它落盘。
+#
 # 安全边界（硬编码）：
 #   * 订阅链接只从 $SUB_FILE 读，**不接受命令行参数、不打印、不进日志**
 #   * 转换在临时目录里做，退出即清
@@ -14,7 +19,7 @@
 #   * 覆盖前把旧文件备份成 nodes.yaml.bak.<时间戳>
 #
 # 用法：
-#   scripts/refresh-proxy-nodes.sh [--dry-run] [--no-restart] [--min-nodes N]
+#   scripts/refresh-proxy-nodes.sh [--dry-run] [--no-restart] [--min-nodes N] [--direct-fetch]
 #
 # 依赖：curl、docker；宿主机上要有可用的 subconverter 镜像（见 SUBCONV_IMAGE）。
 set -euo pipefail
@@ -24,9 +29,16 @@ SUB_FILE="${SUB_FILE:-$PROXY_DIR/sub.url}"
 NODES_FILE="${NODES_FILE:-$PROXY_DIR/nodes.yaml}"
 COMPOSE_DIR="${COMPOSE_DIR:-/root/kirikobot}"
 SERVICE="${SERVICE:-proxy}"
-# subconverter 镜像：默认钉一个版本标签；生产上想钉 digest 就覆盖这个变量。
-SUBCONV_IMAGE="${SUBCONV_IMAGE:-tindy2013/subconverter:0.9.0}"
+# subconverter 镜像：钉成线上实际验证过的那个 digest（:latest 解析结果），
+# 换 digest 就等于换解析能力，节点数会变——改之前先跑 --dry-run 对比。
+SUBCONV_IMAGE="${SUBCONV_IMAGE:-tindy2013/subconverter@sha256:9fd004f00e90a7f67631f4d9a3f435c95b0fe58e7afdce8b8c6ca28c92826632}"
 MIN_NODES="${MIN_NODES:-3}"
+# 取订阅走代理：订阅域名直连会被 403（实测：直连 403、走 proxy 200，
+# 与 UA 无关），所以默认经由同一套 mihomo 出去。宿主机上 mihomo 没有
+# 发布端口，因此借 kirikobot 容器（它在 compose 网络里）执行 curl。
+FETCH_CONTAINER="${FETCH_CONTAINER:-kirikobot}"
+FETCH_PROXY="${FETCH_PROXY:-http://proxy:7890}"
+DIRECT_FETCH=0
 DRY_RUN=0
 RESTART=1
 
@@ -45,6 +57,7 @@ while (( $# )); do
         --dry-run)     DRY_RUN=1 ;;
         --no-restart)  RESTART=0 ;;
         --min-nodes)   MIN_NODES="${2:?--min-nodes 需要一个数字}"; shift ;;
+        --direct-fetch) DIRECT_FETCH=1 ;;
         -h|--help)     usage 0 ;;
         *)             err "未知参数: $1"; usage 2 ;;
     esac
@@ -75,8 +88,20 @@ URL="$(tr -d '\r\n' < "$SUB_FILE")"
 [[ -n "$URL" ]] || die "$SUB_FILE 是空的"
 
 log "拉订阅（来源 $SUB_FILE，内容不打印）"
-if ! curl -fsSL --max-time 60 -o "$WORK/sub.raw" "$URL"; then
-    die "拉订阅失败：网络不通或订阅已失效"
+if (( DIRECT_FETCH )); then
+    log "取订阅：宿主机直连"
+    curl -fsSL --max-time 60 -o "$WORK/sub.raw" "$URL" \
+        || die "直连拉订阅失败（订阅域名常对直连返 403，试试去掉 --direct-fetch）"
+else
+    log "取订阅：经 $FETCH_CONTAINER 走 $FETCH_PROXY"
+    # URL 通过 stdin 传进去，不进 argv：宿主机 ps 看不到订阅地址
+    if ! printf '%s' "$URL" | docker exec -i -e FETCH_PROXY_URL="$FETCH_PROXY" "$FETCH_CONTAINER" sh -c '
+        cat > /tmp/__kiriko_sub_url
+        trap "rm -f /tmp/__kiriko_sub_url" EXIT
+        curl -fsSL --max-time 60 -x "$FETCH_PROXY_URL" "$(cat /tmp/__kiriko_sub_url)"
+    ' > "$WORK/sub.raw"; then
+        die "经代理拉订阅失败（容器 $FETCH_CONTAINER / 代理 $FETCH_PROXY）；确认 proxy 容器在跑，或用 --direct-fetch"
+    fi
 fi
 [[ -s "$WORK/sub.raw" ]] || die "订阅返回空内容"
 
@@ -95,12 +120,13 @@ else
     done
     (( READY )) || die "subconverter 30 秒内没起来"
 
-    # 用 python 做 urlencode，避免把长订阅链接塞进 shell 拼接里出错
-    ENC="$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$URL")" \
+    # 订阅链接既不能进 argv（宿主机 ps 能看见），也不能进 shell 历史：
+    # urlencode 从 stdin 读，请求参数用 curl 的 `-K -` 从 stdin 读配置。
+    ENC="$(printf '%s' "$URL" | python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.stdin.read().strip(),safe=""))')" \
         || die "urlencode 失败（需要 python3）"
-    curl -fsSL --max-time 120 -o "$WORK/converted.yaml" \
-        "http://127.0.0.1:25500/sub?target=clash&url=$ENC&emoji=false&udp=true&tfo=false&new_name=true" \
-        || die "subconverter 转换失败"
+    printf 'url = "http://127.0.0.1:25500/sub?target=clash&url=%s&emoji=false&udp=true&tfo=false&new_name=true"\n' "$ENC" \
+        | curl -fsSL --max-time 120 -K - -o "$WORK/converted.yaml" \
+        || die "subconverter 转换失败（400 且 body 为 No nodes were found 表示当前订阅格式这个版本解析不了）"
 fi
 
 # 抽出 proxies: 段（顶层键，到下一个小写字母开头的顶层键为止）
@@ -124,7 +150,8 @@ fi
 
 if (( DRY_RUN )); then
     log "dry-run：不写 $NODES_FILE、不重启 $SERVICE"
-    head -3 "$WORK/nodes.new" | sed -E 's/(password|uuid|server|servername|sni):[^,}]*/\1: <redacted>/g'
+    head -3 "$WORK/nodes.new" \
+        | sed -E 's/(password|uuid|auth|psk|server|servername|sni|Host):[^,}]*/\1: <redacted>/g'
     exit 0
 fi
 
@@ -141,8 +168,11 @@ if (( RESTART )); then
     log "重启 $SERVICE"
     ( cd "$COMPOSE_DIR" && docker compose restart "$SERVICE" ) || die "重启 $SERVICE 失败"
     sleep 5
-    if docker logs --since 30s "$(docker compose -f "$COMPOSE_DIR/docker-compose.yml" ps -q "$SERVICE")" 2>&1 \
-        | grep -qiE 'level=error|parse error|failed to'; then
+    PROXY_CID="$(cd "$COMPOSE_DIR" && docker compose ps -q "$SERVICE")"
+    # --since 用本次启动时间：日志跨重启存活，固定 30s 窗口会漏也会误抓旧日志
+    PROXY_STARTED="$(docker inspect -f '{{.State.StartedAt}}' "$PROXY_CID" 2>/dev/null || echo '')"
+    if docker logs ${PROXY_STARTED:+--since "$PROXY_STARTED"} "$PROXY_CID" 2>&1 \
+        | grep -qiE 'level=error|parse config error|failed to load|initial proxy.*fail'; then
         err "mihomo 启动日志里有错误，请人工看：docker logs --since 2m <proxy 容器>"
         err "回滚：cp $NODES_FILE.bak.$TS $NODES_FILE && cd $COMPOSE_DIR && docker compose restart $SERVICE"
         exit 4

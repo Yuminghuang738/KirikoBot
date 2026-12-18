@@ -75,12 +75,9 @@ services:
       - TZ=Asia/Shanghai
       - PYTHONUNBUFFERED=1
       - PYTHONDONTWRITEBYTECODE=1
-      # 出站代理：只有 Google 系（Gemini / Antigravity）需要走，其余全部直连。
-      # NO_PROXY 是重点——漏了会让 DeepSeek / QQ / 网易云多绕一跳，甚至被
-      # 代理节点的境外出口判成异地（QQ 侧尤其敏感）。前缀 . 表示整个域。
-      - HTTPS_PROXY=http://proxy:7890
-      - HTTP_PROXY=http://proxy:7890
-      - NO_PROXY=api.deepseek.com,api.qq.com,.qq.com,multimedia.nt.qq.com.cn,music.163.com,.music.126.net,llbot,localhost,127.0.0.1,kirikobot,proxy
+      # 这里**不设**全局 HTTPS_PROXY/NO_PROXY：机器人处理的是运行时才知道的
+      # URL（群里发来的图片可能来自任何 CDN），静态白名单原理上追不上。
+      # Google 调用由调用层显式传 proxies= 走内网 proxy 服务，其余一律直连。
     healthcheck:
       # /healthz is exempt from dashboard auth. "/" now returns 401 without
       # credentials, which would mark the container unhealthy.

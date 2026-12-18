@@ -138,5 +138,5 @@ docker-compose-new.yml
 # 下面三条兜住被单独拷出来、脱离了 proxy/ 目录的情况。
 proxy/
 *.b64
-nodes.*
+proxy/nodes.*
 raw.yaml
