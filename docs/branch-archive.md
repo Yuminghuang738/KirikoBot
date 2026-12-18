@@ -302,6 +302,27 @@
 2. **禁止 `git gc --prune=now` 与 `git gc --aggressive`**。日常只允许 `git gc --auto`；手动整理用 `git gc --prune=2.weeks.ago`。
    理由：now 会一次性清掉当前 1212 个不可达 blob；其中一部分是尚未归档的历史残留，先留缓冲。
 3. **删分支前跑一遍体检**：`git fsck --unreachable | grep 'unreachable commit'` 必须是空输出。有输出就先 tag 钉住再动。
-4. **判「内容是否已在 main」用 `git cherry main <branch>`**，不要用 `git branch --merged`（squash 合并会误报）。
+4. **判「内容是否已在 main」按上面规矩 4 的逐文件比对**，别用 `git branch --merged` 或 `git cherry`（squash 合并下都会误报）。
 5. **不动贴纸历史**：`.git` 现 994MB，最大对象是 `stickers/sticker_*.png`（单个 5–8MB）。重写历史（`git filter-repo`）会改掉所有 commit hash，属于破坏性操作，必须先全量 bundle 备份 + 用户明确点头，单独开窗口做。**平时不碰。**
 6. **bundle 兜底**：`/root/kirikobot-archive/kirikobot-orphans-2026-12-18.bundle`（195M，145 refs）是这批对象的离仓副本；仓库重建后再被清理时从这里取回。
+
+## 六、依赖一致性的验收方式
+
+判定「某个包能不能从 requirements.txt 删 / 镜像里这个包用不用留」，**唯一标准是代码里有没有 import 它**，不是比对镜像里装了什么，也不是「镜像里有所以必须保留」——那个思路会把垃圾一直供着。
+
+```bash
+# 对 requirements.txt 里每个包跑一遍，0 处输出 = 代码不依赖它
+grep -rn --include='*.py' -E '^\s*(import|from)\s+(<包名>)' KirikoBot/
+# 也要看动态导入：__import__ / importlib.import_module 里出现包名字符串
+```
+
+2026-12-18 实测结论：
+
+| 包 | 代码里 import 数 | 结论 |
+|---|---|---|
+| `numpy`、`scipy`、`tabulate`、`bs4` | **0** | 镜像里的纯垃圾，重建不会丢任何在用的东西 |
+| `edge_tts` | 2 处：`tts_engine.py:2`、`tts_service.py:13` | 只被这两份**没人调用的死代码**引用，随 tts 一起删 |
+| `beautifulsoup4` | 0 | 早在 `92702c6`（删新闻爬虫）就从 requirements.txt 移除了，现在不在里面 |
+
+**`docker compose up --build` 的禁令保留，但理由换成**：服务器 2 核 1.6G，在上面构建又慢又可能 OOM，而且当前不需要重建镜像。
+**不要再用「重建会丢依赖」当理由**——已核实不成立。requirements.txt 与镜像的剩余差异属于「镜像有闲杂包」，等 tts 删干净后，下次有正当理由重建时一起清，在那之前不用管。
