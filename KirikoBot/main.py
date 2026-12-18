@@ -24,7 +24,7 @@ from ai_tools import (
     ListRemindersTool, DeleteReminderTool,
     AffectionTool, AffectionLeaderboardTool,
     RecallMessageTool, GroupStatsTool, ReadContextTool,
-    ExplainSelfTool, VoiceTool, DshAgentTool, SendFileTool,
+    ExplainSelfTool, DshAgentTool, SendFileTool,
 )
 from affection_service import AffectionService
 from balance_service import BalanceService
@@ -163,7 +163,6 @@ recall_tool = RecallMessageTool(db, llbot)
 group_stats_tool = GroupStatsTool(db, pkg)
 read_context_tool = ReadContextTool(db, pkg)
 explain_self_tool = ExplainSelfTool(db, pkg)
-voice_tool = VoiceTool(db, pkg, llbot)
 dsh_agent_tool = DshAgentTool(db)
 send_file_tool = SendFileTool(db)
 
@@ -211,7 +210,6 @@ ROUTES = {
     "group_stats": group_stats_tool.group_stats_call,
     "read_context": read_context_tool.read_context_call,
     "explain_self": explain_self_tool.explain_self_call,
-    "send_voice": voice_tool.voice_call,
     "dsh_agent": dsh_agent_tool.dsh_agent_call,
     "send_file": send_file_tool.send_file_call,
 }
@@ -225,8 +223,6 @@ SELF_CONTAINED_TOOLS = {
     # explain_self sends the raw debug dump itself; a follow-up turn would only
     # add the model's paraphrase on top of the text we want verbatim.
     "explain_self",
-    # send_voice *is* the reply; a follow-up would add a typed duplicate.
-    "send_voice",
     # dsh_agent autonomously executes deep agent tasks and sends its own reply
     "dsh_agent",
     # send_file uploads the file directly via OneBot API
