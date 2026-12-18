@@ -360,6 +360,8 @@ def test_openai_tier_is_declared():
     assert caps.supports_vision is True
     # 别家的余额接口形态各异，默认不假设支持
     assert caps.supports_balance is False
+    # `/v1/tools/search` 是 DeepSeek 私有端点，别家没有
+    assert caps.supports_search is False
     # 不回传 reasoning_content：严格实现会 400
     assert caps.supports_reasoning_passthrough is False
 
@@ -375,3 +377,15 @@ def test_openai_tier_still_sends_an_effort_when_thinking_is_wanted(monkeypatch):
     monkeypatch.setattr(Config, "AI_REASONING_EFFORT", "medium")
     caps = ai_capabilities.for_provider("openai")
     assert ai_capabilities.reasoning_param(True, caps=caps) == {"reasoning_effort": "medium"}
+
+
+def test_switching_to_openai_selects_the_generic_tier(monkeypatch):
+    """Aya 核实测：`AI_PROVIDER=openai` 之前仍解析成 deepseek 的能力集。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "openai")
+    _fake_available(monkeypatch, False)
+
+    caps = ai_capabilities.current()
+    assert caps.name == "openai"
+    assert ai_capabilities.active_provider_name() == "openai"
+    assert caps.supports_balance is False
+    assert caps.supports_search is False

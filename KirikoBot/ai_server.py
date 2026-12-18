@@ -173,7 +173,7 @@ class AiServer:
                 success: bool = True, error: str = "") -> None:
         ai_metrics.record(
             source=self.source, kind=kind, model=self.model_type,
-            group_id=self.group_id, provider=antigravity_provider.provider_label(),
+            group_id=self.group_id, provider=ai_capabilities.active_provider_name(),
             latency_ms=(time.perf_counter() - started) * 1000,
             usage=data, success=success, error=error,
         )

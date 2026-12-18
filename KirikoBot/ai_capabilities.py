@@ -32,6 +32,9 @@ class Capabilities:
     supports_tools: bool = True
     supports_vision: bool = True
     supports_balance: bool = False
+    # 有没有 DeepSeek 的 `/v1/tools/search`（搜索结果 + 正文一次拿到）。
+    # 这是服务端的私有端点，不是 OpenAI 协议的一部分，换一家就没有。
+    supports_search: bool = False
     # 响应里的 reasoning_content 是否能在 follow-up 请求里原样带回去
     supports_reasoning_passthrough: bool = False
     # 「关掉思考」在 reasoning_effort 里的取值（DeepSeek 是 "none"）。
@@ -46,6 +49,7 @@ DEEPSEEK = Capabilities(
     supports_tools=True,
     supports_vision=True,
     supports_balance=True,
+    supports_search=True,
     supports_reasoning_passthrough=True,
     # 实测：none 等同 thinking:{"type":"disabled"}，真关思考。
     reasoning_off_value="none",
@@ -60,6 +64,7 @@ OPENAI_COMPAT = Capabilities(
     supports_tools=True,
     supports_vision=True,
     supports_balance=False,
+    supports_search=False,
     supports_reasoning_passthrough=False,
     reasoning_off_value=None,
     supports_reasoning_effort=True,
@@ -88,17 +93,30 @@ def for_provider(name: str) -> Capabilities:
     return KNOWN.get((name or "").strip().lower(), DEEPSEEK)
 
 
-def current() -> Capabilities:
-    """当前真正在跑的后端。
+def active_provider_name() -> str:
+    """当前**实际**在跑的那个 provider 名。
 
-    开关是 antigravity 但 SDK/key 缺失时 `available()` 为 False，请求实际走
-    OpenAI 兼容 HTTP（deepseek 那套配置），能力**必须按实际那条路算**。
-    按开关名算会出事：不传 `reasoning_effort` 会落回服务端默认档（DeepSeek 是
-    high，后台调用静默变贵），不回传 reasoning_content 在思考开启时会 400。
+    只有两件事需要判断，其余全部查 `KNOWN` 注册表——加一家厂商只在这里加一行
+    声明，不再写 if/elif：
+
+    1. antigravity 是 SDK 路径，SDK 缺失/没 key 时请求回落到 HTTP 那条路；
+    2. 没注册的名字一律按 deepseek 处理（和 ai_server 的回落一致）。
     """
-    # 唯一真源：provider_label() 已经把「开关开没开、SDK/key 在不在」解析成
-    # 实际落点；能力层再自己判断一遍，两份判断迟早分叉（Aya ① 就是这么漏的）。
-    return for_provider(antigravity_provider.provider_label())
+    if antigravity_provider.enabled():
+        # 开关开着但 SDK/key 缺失 → 请求实际走 HTTP，能力必须按 deepseek 算
+        return "antigravity" if antigravity_provider.available() else "deepseek"
+    name = str(getattr(Config, "AI_PROVIDER", "") or "deepseek").strip().lower()
+    return name if name in KNOWN else "deepseek"
+
+
+def current() -> Capabilities:
+    """当前真正在跑的后端的能力集。
+
+    必须按「实际那条路」算，不能按开关名算：antigravity 没装 SDK 时请求走的是
+    OpenAI 兼容 HTTP，能力要是按 antigravity 算，就会漏发 reasoning_effort
+    （静默变贵）、不回传 reasoning_content（400）、余额误报不支持。
+    """
+    return for_provider(active_provider_name())
 
 
 # ── 工具按能力过滤 ────────────────────────────────────────
@@ -151,7 +169,7 @@ def reasoning_param(thinking: bool, *, effort: str | None = None,
 
 def startup_line() -> str:
     """启动时打一行：**实际在跑的那个**是谁、为什么，日志里能看出有没有静默回落。"""
-    if antigravity_provider.provider_label() == "antigravity":
+    if active_provider_name() == "antigravity":
         return f"AI provider: antigravity（model={Config.ANTIGRAVITY_MODEL}）"
     reason = antigravity_provider.unavailable_reason()
     # 默认走 deepseek 是正常状态，别把「没开开关」写成「回落原因」。

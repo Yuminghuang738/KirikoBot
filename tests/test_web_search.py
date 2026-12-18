@@ -298,9 +298,12 @@ class TestSynthesisSpeed:
         monkeypatch.setattr(web_search.Config, "LEGACY_DEEPSEEK_API", "", raising=False)
         monkeypatch.setattr(
             web_search.Config, "AI_BASE_URL",
-            "https://other-vendor.example/v1/chat/completions", raising=False,
+            "https://generativelanguage.googleapis.com/v1beta/openai", raising=False,
         )
-        assert WebSearch.search_url() == "https://api.deepseek.com/v1/tools/search"
+        url = WebSearch.search_url()
+        assert url == "https://api.deepseek.com/v1/tools/search"
+        # Aya 的复现：绝不能拼成 …/v1beta/openai/v1/tools/search（那个地址不存在）
+        assert "v1beta" not in url and "generativelanguage" not in url
 
     def test_search_follows_the_legacy_deepseek_endpoint(self, monkeypatch):
         """旧的 DEEPSEEK_API 指向反代时，搜索跟着反代走（保持现有能力）。"""
