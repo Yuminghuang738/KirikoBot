@@ -380,7 +380,8 @@ docker exec kirikobot python -c "from config import Config; print(Config.GEMINI_
 docker exec kirikobot python -c "
 import requests
 from config import Config
-r = requests.post(Config.GEMINI_BASE_URL,
+import gemini_provider          # 用它的 endpoint()，别直接拼 Config.GEMINI_BASE_URL
+r = requests.post(gemini_provider.endpoint(),
     headers={'Authorization': 'Bearer ' + Config.GEMINI_API_KEY},
     json={'model': 'gemini-4-helium', 'messages': [{'role': 'user', 'content': '在吗'}], 'max_tokens': 8},
     proxies={'https': Config.AI_PROXY}, timeout=30)
@@ -388,6 +389,8 @@ print(r.status_code, str(r.json())[:120])"
 ```
 
 200 才切；429 就继续用 preview。
+
+**必须走 `gemini_provider.endpoint()`，不要直接 POST `Config.GEMINI_BASE_URL`。** `endpoint()` 同时接受「完整端点」和「base 形式」（`…/v1beta/openai`）两种写法，而裸拼只对前者成立——哪天有人把 `GEMINI_BASE_URL` 写成 base 形式，探针会 404，然后被误判成「额度还没恢复」，白等一天。`gemini_provider.request()` 自己也是走 `endpoint()` 的。
 
 ### 12.2 已知的代价（上线时实测，不是估计）
 
