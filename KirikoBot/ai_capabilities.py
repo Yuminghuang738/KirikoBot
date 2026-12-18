@@ -2,14 +2,18 @@
 
 业务层只问「当前这个后端支持什么」，不问它是谁。加一家厂商 = 在这里加一行
 声明，业务代码不动；某个能力不支持时业务层必须**降级**，不能假装支持
-（比如非 deepseek 的厂商不该回传 `reasoning_content`，也不该收到厂商私有的
-`thinking` 字段，否则严格一点的实现直接 400）。
+（比如非 deepseek 的厂商不该回传 `reasoning_content`，否则严格一点的实现
+直接 400）。
 
-`supports_thinking_toggle` 指的是 DeepSeek 私有的 `thinking: {"type": ...}`。
-它和 `supports_reasoning_effort` 是两件事：后者只是档位（low / high / max），
-关不掉思考。vision / judge / profile / summary 这些后台调用本来就该不思考，
-靠的就是这个开关；后端没有它时客户端只能不下发思考参数，落到服务端自己的
-默认档——所以能力位必须如实声明，不能让业务层猜。
+**思考只有一种表达方式**：OpenAI 官方的 `reasoning_effort`，业务层只说这次
+要不要思考，翻译成具体值由能力层负责。厂商的私有开关字段（DeepSeek 的
+`thinking: {"type": ...}`）一律不下发——实测 `reasoning_effort: "none"` 就是
+真关思考（等价于 `thinking:disabled`），两条路并存只会多出要维护的分支。
+
+`reasoning_off_value` 就是「关」这个语义在该厂商下的取值：DeepSeek 认
+`none`，OpenAI 官方认 `minimal`，还有些网关两个都不认。声明成 `None` 表示
+这家没有可靠的关闭值，此时**整个字段省略**，让它落到服务端默认档——传个空
+字符串或瞎猜的值，轻则静默按默认跑，重则 400。
 """
 from __future__ import annotations
 
@@ -30,10 +34,10 @@ class Capabilities:
     supports_balance: bool = False
     # 响应里的 reasoning_content 是否能在 follow-up 请求里原样带回去
     supports_reasoning_passthrough: bool = False
-    # 有没有「关掉思考」的开关（DeepSeek 的 thinking:{type:disabled}）。
-    # 没有的话「不思考」只能靠不下发参数来表达。
-    supports_thinking_toggle: bool = False
-    # 认不认 OpenAI 官方的 reasoning_effort（只有档位，没有 OFF）
+    # 「关掉思考」在 reasoning_effort 里的取值（DeepSeek 是 "none"）。
+    # None = 这家没有可靠的关闭值，此时整个字段都不会下发。
+    reasoning_off_value: str | None = None
+    # 认不认 OpenAI 官方的 reasoning_effort
     supports_reasoning_effort: bool = True
 
 
@@ -43,7 +47,8 @@ DEEPSEEK = Capabilities(
     supports_vision=True,
     supports_balance=True,
     supports_reasoning_passthrough=True,
-    supports_thinking_toggle=True,
+    # 实测：none 等同 thinking:{"type":"disabled"}，真关思考。
+    reasoning_off_value="none",
     supports_reasoning_effort=True,
 )
 
@@ -53,7 +58,8 @@ ANTIGRAVITY = Capabilities(
     supports_vision=True,
     supports_balance=False,
     supports_reasoning_passthrough=False,
-    supports_thinking_toggle=False,
+    # SDK 自己管思考档，不走 HTTP payload。
+    reasoning_off_value=None,
     supports_reasoning_effort=False,
 )
 
@@ -73,8 +79,8 @@ def current() -> Capabilities:
 
     开关是 antigravity 但 SDK/key 缺失时 `available()` 为 False，请求实际走
     OpenAI 兼容 HTTP（deepseek 那套配置），能力**必须按实际那条路算**。
-    按开关名算会出事：DeepSeek 漏传 `thinking` 会默认成 high effort（贵），
-    不回传 reasoning_content 在思考开启时会 400。
+    按开关名算会出事：不传 `reasoning_effort` 会落回服务端默认档（DeepSeek 是
+    high，后台调用静默变贵），不回传 reasoning_content 在思考开启时会 400。
     """
     # 唯一真源：provider_label() 已经把「开关开没开、SDK/key 在不在」解析成
     # 实际落点；能力层再自己判断一遍，两份判断迟早分叉（Aya ① 就是这么漏的）。
@@ -108,6 +114,25 @@ def filter_tools(tools: list[dict[str, Any]],
         t for t in tools
         if tool_allowed((t.get("function") or {}).get("name", ""), resolved)
     ]
+
+
+def reasoning_param(thinking: bool, *, effort: str | None = None,
+                    caps: Capabilities | None = None) -> dict[str, Any]:
+    """把「这次要不要思考」翻译成请求参数。业务层只说 True/False。
+
+    - 厂商不认 `reasoning_effort`（antigravity 走 SDK）→ 什么都不发
+    - 要思考 → 下发档位（默认 `AI_REASONING_EFFORT`）
+    - 不思考 → 下发这家的「关」值；没有可靠关闭值就整个省略
+    """
+    resolved = caps or current()
+    if not resolved.supports_reasoning_effort:
+        return {}
+    if thinking:
+        return {"reasoning_effort": effort or Config.AI_REASONING_EFFORT}
+    # 空字符串也当「没有」：发个空值比不发更糟，网关会当成非法枚举或直接忽略。
+    if not resolved.reasoning_off_value:
+        return {}
+    return {"reasoning_effort": resolved.reasoning_off_value}
 
 
 def startup_line() -> str:
