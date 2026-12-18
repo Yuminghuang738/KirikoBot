@@ -127,3 +127,13 @@ docker-compose-new.yml
 
 # 表情包是运行时数据，不进仓库（仓库里只保留塔罗牌面 carside_picture/）
 KirikoBot/stickers/
+
+# ====================
+# 出站代理的节点凭证
+# ====================
+# mihomo 的配置与节点只存在于服务器 /root/kirikobot/proxy/，绝不进仓库。
+# 这里的 `proxy/` 是主防护，下面几条兜住被单独拷出来、脱离 proxy/ 目录的情况。
+proxy/
+*.b64
+proxy/nodes.*
+raw.yaml

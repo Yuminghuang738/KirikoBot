@@ -258,6 +258,19 @@ scripts/rollback.sh --latest
 - 部署后验收 `healthz`、容器状态、日志无 traceback；失败直接打印回滚命令
 - 服务器是 2 核 1.6G：**不在上面跑构建和测试**
 
+### 出站代理（服务已就位，接入由调用层负责）
+
+服务器上有一个 mihomo 代理容器，作为 compose 里的 `proxy` 服务运行：**只在 compose 内部网络可达、不对外开放任何端口**，镜像钉 digest（`metacubex/mihomo@sha256:7f176a7a…`），`restart: unless-stopped`。
+
+**`my-robot` 不设全局代理环境变量。** 机器人访问的是运行时才知道的 URL（群里的图片可能来自任何 CDN），静态 `NO_PROXY` 白名单原理上追不上；写不全就会把 QQ 图片、网易云一起绕进代理，多一跳延迟，还可能因为代理出口在境外被判异地。
+
+所以代理**由调用层显式接入**：调用层用 `AI_PROXY`（形如 `http://proxy:7890`）把需要出境的请求显式送进代理，其余请求照旧直连。**这段接入代码在 Ren 的 AI 调用层 PR 里，本仓库当前还没有**——所以现在重建容器不会让任何流量走代理，这是预期行为，不是故障。
+
+- 配置与节点信息在服务器 `/root/kirikobot/proxy/`，**不进仓库**，compose 里只写宿主机路径 `./proxy`
+- **`./proxy` 目录缺失时 proxy 容器会 crash-loop**（mihomo 找不到 `config.yaml`）：换机器/新克隆后必须先把这个目录准备好
+- 节点快照会过期，刷新用 `scripts/refresh-proxy-nodes.sh`（读 `proxy/sub.url`，经 `kirikobot` 容器走代理取订阅）
+- 换机器时这一层要单独准备，它不随 `scripts/deploy.sh` 同步（脚本只同步代码白名单）
+
 ---
 
 ## 配置项
