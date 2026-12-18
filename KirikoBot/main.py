@@ -30,6 +30,7 @@ from affection_service import AffectionService
 from balance_service import BalanceService
 from ai_tools_list import AiTools
 from config import Config
+import ai_capabilities
 import ai_metrics
 import dashboard_auth
 from chat_history import load_history, save_turn
@@ -689,7 +690,7 @@ def main_logic(robot: RobotServer) -> None:
             logger.info("Group chat with %s (%d tools)", robot.user_name, len(active_tools))
 
         ai = AiServer(system_prompt, user_text, history, active_tools,
-                      model_type=Config.DEEPSEEK_MODEL, thinking_type="enabled")
+                      model_type=Config.AI_MODEL, thinking_type="enabled")
         ai.group_id = robot.group_id or ""   # metrics attribution
         # antigravity provider 在 Agent 内部跑工具循环，需要 robot / ROUTES；
         # deepseek 路径不读这些字段，行为不变。测试里的替身没有这个方法。
@@ -858,7 +859,7 @@ def status():
     except Exception:
         logger.debug("main.status 忽略了异常", exc_info=True)
     uptime_sec = int(time.time() - _start_time)
-    return jsonify({"ok": True, "model": Config.DEEPSEEK_MODEL, "thinking": "enabled",
+    return jsonify({"ok": True, "model": Config.AI_MODEL, "thinking": "enabled",
                     "tools": len(tools_def.ai_tools()), "groups": len(_seeded_groups),
                     "uptime": uptime_sec,
                     "scheduler": scheduler._running, "stickers": sticker_count})
@@ -1915,4 +1916,6 @@ def receive():
     return jsonify({"status": "success"}), 200
 
 if __name__ == "__main__":
+    # 启动时固定打一行当前后端：静默回落是上次故障最难查的地方。
+    logger.info("%s", ai_capabilities.startup_line())
     app.run(host="0.0.0.0", port=5000, debug=False)

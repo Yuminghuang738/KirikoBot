@@ -217,7 +217,7 @@ class WebSearchTool:
         current_date = datetime.now().strftime("%Y年%m月%d日")
         # 综合回答关闭思考模式：资料已经给全了，思考只会多花约 1 秒（基准：中位 2.8s → 1.9s，
         # 回答质量 4.8 → 4.7，两边都是 100% 得分 ≥4）。
-        ai.model_type = Config.DEEPSEEK_MODEL
+        ai.model_type = Config.AI_MODEL
         ai.thinking_type = "disabled"
         ai.system_text = (
             "你是Kiriko，请根据以下搜索结果回答用户问题。"
@@ -409,7 +409,7 @@ class AtMemberTool:
             return
 
         # Generate the message via AI
-        ai.model_type = Config.DEEPSEEK_MODEL
+        ai.model_type = Config.AI_MODEL
         ai.thinking_type = "disabled"
         ai.system_text = (
             f"你是Kiriko。你要主动@群友{display_name}说一句话。"

@@ -71,7 +71,7 @@ def record(
         entry: dict[str, Any] = {
             "source": source or "unknown",
             "kind": kind,
-            "model": model or Config.DEEPSEEK_MODEL,
+            "model": model or Config.AI_MODEL,
             "provider": str(provider or ""),
             "group_id": str(group_id or ""),
             "latency_ms": max(0, int(latency_ms)),
