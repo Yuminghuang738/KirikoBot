@@ -25,7 +25,7 @@
 
 KirikoBot 是一个跑在 QQ 上的聊天机器人：**LLBot（OneBot）负责 QQ 接入，DeepSeek 负责对话，Flask + SQLite 负责记忆、工具和管理面板**。
 
-它不是那种问一句答一句的客服机器人。Kiriko 有完整的人设、会看气氛、会记住群里谁是谁；你反复烦她，她会慢慢变敷衍，但不会真的翻脸。她还有 20 个工具：点歌、抽塔罗、发表情包、查好感度、设提醒、联网搜索，以及一个能跑代码、查资料、生成文件的「超级大脑」。
+它不是那种问一句答一句的客服机器人。Kiriko 有完整的人设、会看气氛、会记住群里谁是谁；你反复烦她，她会慢慢变敷衍，但不会真的翻脸。她还有 18 个工具：点歌、抽塔罗、发表情包、查好感度、设提醒，以及一个能跑代码、查资料、生成文件的「超级大脑」。
 
 当前仓库：**20 个工具 · 1,000+ 条测试 · 3 个 Docker 容器 · Python 3.11**。
 
@@ -59,7 +59,6 @@ KirikoBot 是一个跑在 QQ 上的聊天机器人：**LLBot（OneBot）负责 Q
 | 分类 | 工具 | 说明 |
 |---|---|---|
 | 重度任务 | 🧠 `dsh_agent` | 桥接本地 DeepSeek Harness，跑代码、长程调研、找/生成文件 |
-| 信息 | 🔍 `web_search` | DeepSeek 官方 Search API，结果精简后再交给模型 |
 | 生活 | 🃏 `tarot` / `tarot_history` | 每日抽牌 + 历史记录 |
 | | 🎵 `music_search` | 网易云搜歌 → QQ 音乐卡片 |
 | | 😊 `sticker` | 从表情包库里按情绪挑一张 |
@@ -69,16 +68,14 @@ KirikoBot 是一个跑在 QQ 上的聊天机器人：**LLBot（OneBot）负责 Q
 | | 👥 `at_member` / 💬 `recall_message` | @群友 / 撤回自己刚发的消息 |
 | | 📊 `group_stats` / 📖 `read_context` | 发言统计 / 读近期群聊补充语境 |
 | | 💰 `check_balance` | DeepSeek API 余额 |
-| | 🎤 `send_voice` | 用语音说话（走 LLBot 的 AI 语音） |
 | | 🔁 `explain_self` | 调试：回放上一轮工具链与回复原文 |
 | 常驻 | 🕐 `get_current_time` | 相对时间计算 |
 
-> 除 `get_current_time` 外，其余功能都能在面板里**按群/按用户独立开关**（19 项）。
+> 除 `get_current_time` 外，其余功能都能在面板里**按群/按用户独立开关**（17 项）。
 
-### 🖼 图片、语音与群聊
+### 🖼 图片与群聊
 
 - 图片先转文字描述，再走正常聊天链路；人格、历史、群语境、好感度全都带上
-- 语音只在合适的时候发，发不出去自动回退文字
 - 支持引用回复的上下文还原：别人引用了 Kiriko 说过的话，被引用的内容会附上
 - 群聊限流可按「单用户」和「整群」两种模式组合，超额静默丢弃
 
@@ -149,11 +146,10 @@ QQ 客户端
 
 ### 容器内额外依赖（**不在 requirements.txt**）
 
-线上镜像还装了下面这些，用于语音与统计实验：
+线上镜像还装了下面这些，用于统计实验：
 
 | 包 | 线上版本 | 说明 |
 |---|---|---|
-| `edge-tts` | 7.3.1 | 语音合成实验 |
 | `numpy` | 2.4.6 | 数值/统计 |
 | `scipy` | 1.17.1 | 数值/统计 |
 | `tabulate` | 0.10.0 | 表格输出 |
@@ -269,7 +265,7 @@ scripts/rollback.sh --latest
 | 必填 | `ROBOT_QQ` `ONEBOT_API` `ONEBOT_TOKEN` `DEEPSEEK_TOKEN` |
 | 模型 | `DEEPSEEK_API` `DEEPSEEK_MODEL` `DEEPSEEK_REASONING_EFFORT` |
 | 人设补充 | `GROUP_ROLE` `PRIVATE_ROLE` `TAROT_ROLE`（从属于 `PERSONA`，冲突时以人设文件为准） |
-| 视觉/语音 | `VISION_ENABLED` `VISION_MODEL` `VOICE_ENABLED` `VOICE_DEFAULT_CHARACTER` |
+| 视觉 | `VISION_ENABLED` `VISION_MODEL` |
 | AI 后端 | `AI_PROVIDER`（`deepseek` 默认 / `antigravity`）`GEMINI_API_KEY` `ANTIGRAVITY_MODEL` `ANTIGRAVITY_THINKING` `ANTIGRAVITY_TIMEOUT` `ANTIGRAVITY_MAX_MODEL_CALLS` `ANTIGRAVITY_MAX_TOOL_CALLS` `QUICK_CHAT_HOURLY_LIMIT` `ANTIGRAVITY_LOCK_WAIT` |
 | 点歌 | `MUSIC_AUDIO_BASE_URL`（llbot 拉取音频的内网基地址，默认 `http://kirikobot:5000`） |
 | 群语境/情绪 | `GROUP_CONTEXT_ENABLED` `GROUP_CONTEXT_MINUTES` `GROUP_CONTEXT_LIMIT` `PATIENCE_WINDOW_MINUTES` `MOOD_COOLDOWN_MINUTES` |
@@ -277,7 +273,7 @@ scripts/rollback.sh --latest
 | 分层记忆 | `MEMORY_LAYERS_ENABLED` `MEMORY_RAW_MESSAGES` `MEMORY_RAW_MAX_CHARS` `MEMORY_SUMMARY_MAX_CHARS` `MEMORY_SUMMARY_FACTS` `MEMORY_SUMMARY_KEEP` `MEMORY_SUMMARY_RETRY_TURNS` |
 | 超级大脑 | `DSH_ENABLED` `DSH_TIMEOUT` `DSH_REASONING_EFFORT` `DSH_MAX_CONCURRENCY` `DSH_WORKSPACE_DIR` `DSH_PATCH_PATH` |
 | 运维 | `RETENTION_DAYS` `BACKUP_ENABLED` `BACKUP_KEEP` `BACKUP_DIR` |
-| AI 用量 | `AI_METRICS_ENABLED` `AI_PRICE_CACHE_HIT` `AI_PRICE_CACHE_MISS` `AI_PRICE_OUTPUT` |
+| AI 用量 | `AI_METRICS_ENABLED` |
 | LLBot WebUI | `LLBOT_WEBUI_URL` `LLBOT_WEBUI_TOKEN` `LLBOT_WEBUI_PUBLIC_URL` `LLBOT_TOKEN_FILE` |
 
 ---

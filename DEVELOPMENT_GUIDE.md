@@ -25,7 +25,6 @@ QQRobot/
 ├── weather_service.py    # 天气服务
 ├── balance_service.py    # DeepSeek 余额查询
 ├── profile_service.py    # 用户画像分析
-├── web_search.py         # 联网搜索
 ├── log_stream.py         # SSE 日志推送
 ├── sticker_collector.py  # 表情包收集
 ├── msg_package.py        # 消息组装
@@ -66,7 +65,7 @@ LLBot 的 OneBot API 在 Docker 内网监听 `llbot:3000`，**不对外暴露**�
 | 4 | `main.py` | 决定工具是否自己完成回复（自回复工具加入 `SELF_CONTAINED_TOOLS`） |
 
 **工具分类规则**：
-- 自回复工具：工具自己完成回复（发送消息/图片/语音），不需要 AI 二次回复，加入 `SELF_CONTAINED_TOOLS`。如：`tarot`, `sticker`, `music_search`, `web_search`
+- 自回复工具：工具自己完成回复（发送消息/图片/音频），不需要 AI 二次回复，加入 `SELF_CONTAINED_TOOLS`。如：`tarot`, `sticker`, `music_search`
 - 其余工具：处理器只需设置 `ai.tool_result_text` 返回数据，AI 会自动根据结果生成二次回复。如：`weather`, `dice`, `set_reminder`
 
 ```python
@@ -113,7 +112,7 @@ builder.image("/path/to/image.png")
 builder = MessageBuilder()
 builder.music("163", song_id)  # "163"=网易云, "qq"=QQ音乐
 
-# 语音消息（OneBot record 类型）
+# 音频消息（OneBot record 类型，点歌在用）
 builder = MessageBuilder()
 builder.record("/path/to/audio.mp3")
 
@@ -717,7 +716,7 @@ CI 在 `.github/workflows/ci.yml`：跑 pytest + `compileall`。
 ### 10.16 AI 调用可观测性
 
 每次 DeepSeek 调用都会记一条 `ai_calls`，面板「AI 用量」页展示
-调用量 / 成功率 / P50·P95·最慢延迟 / token 消耗 / **成本估算** / 按来源拆分 / 失败列表。
+调用量 / 成功率 / P50·P95·最慢延迟 / token 消耗 / 按来源拆分 / 失败列表。
 
 **埋点位置**（`ai_server.py`，四处，都属于 `ai_metrics.record`）：
 
@@ -736,10 +735,10 @@ CI 在 `.github/workflows/ci.yml`：跑 pytest + `compileall`。
 不依赖 `database_manager`，脚本里单独用也不会因为没数据库而挂。
 **没配 sink 时 `record()` 直接返回**，且所有异常都被吞掉——埋点绝不能影响回复。
 
-**成本怎么算的**：官方按峰谷计价，高峰是 UTC 周一至周五的 `01:00-04:00` 和
-`06:00-10:00`，低谷减半。所以记录时就把 `utc_hour` / `utc_weekday` 存下来，
-避免查询时再算时区。单价来自 `Config.AI_PRICE_*`（默认对应当前官方价，
-调价改 `.env` 即可，不用动代码）。
+**不算钱，只记量**：成本估算整条下线了——单价只对 DeepSeek 一家有效，切到
+别的 provider 就是假数字。token 数留着，将来真要报价，从存量数据算得出来。
+`ai_calls` 的 `utc_hour` / `utc_weekday` 两列还在（不 DROP、不迁移），但已不再
+写入也不再读取。
 
 **几个容易踩的点**：
 
@@ -886,7 +885,7 @@ Wikipedia 有 API、URL 稳定、无反爬、且有**型号级**条目。
 它收到的是**两个问题**，然后挑了一个答。换任何模型都会这样。
 
 **根因**：`save_turn` 原本**无条件写 user 行，只在有回复文本时才写 assistant 行**。
-而自成一体工具（`web_search` / `tarot` / `music_search` / `sticker`…）
+而自成一体工具（`tarot` / `music_search` / `sticker`…）
 是自己把回复发出去的，`final_text` 保持空字符串 —— 于是每一轮工具调用都在历史里
 留下一条**永远不会被回答的 user 行**。
 
@@ -1262,39 +1261,7 @@ level = max(decayed, 本次计数算出的压力)
 
 分级阈值在 `DatabaseManager.PESTER_LEVELS`。
 
-### 10.27 语音、人设回滚、以及"别把状态提示当指令"
-
-#### 语音：LLOneBot 的 AI 语音（`send_group_ai_record`）
-
-LLBot 是 **LLOneBot 7.11.0**，它暴露了 QQ 自己的 AI 语音合成：
-
-```
-POST /send_group_ai_record  {group_id, character, text}
-GET  /get_ai_characters     -> [{type, characters:[{character_id, character_name, preview_url}]}]
-```
-
-**音色不要硬编码**，用 `get_ai_characters` 拿真实列表（本部署 30 个）。
-`VoiceTool._validated_character` 会先校验：**这个接口接受非法 id 然后静默不投递**，
-所以传入未知音色时回退到默认值，而不是让它悄悄失败。
-
-默认音色 `lucy-voice-f38` = **傲娇少女** —— 正好是 Kiriko。可经
-`VOICE_DEFAULT_CHARACTER` 改。
-
-**两个实测踩到的坑**：
-
-1. **这个接口永远返回 `message_id: 0`**，但消息是真发出去了
-   （群历史里能看到 `type=record` 的 `.amr` 文件）。所以不能用 message_id 判断成败，
-   只能看 HTTP 状态。同时 `_remember_sent` 要**跳过 falsy id**，
-   否则撤回会去删"消息 0"，引用这条语音也解析不出内容
-2. **它是群接口**（没有私聊版本），私聊里调用要让模型改用文字
-
-失败一律**回退文字**：一条没送达的语音在群里看起来就是机器人无视了对方。
-
-#### 为什么要"换音色"和"换措辞"
-
-发语音时模型要想的不是"写什么"而是"**怎么说出来**"，所以工具描述里要求口语、短、
-不带颜文字（念出来很怪）。人设里也单列了【有时候你会直接说话】，
-并写明哪些情况该打字（正经答题、有数字/链接/代码、需要反复看的信息）。
+### 10.27 人设回滚、以及"别把状态提示当指令"
 
 #### 人设回滚：整份身份回到 v1.16.x
 
@@ -1308,7 +1275,6 @@ v1.17 那次"更立体、更傲娇、古灵精怪"的改写**被整体否决了*
 | 段落 | 来源 |
 |---|---|
 | 【你是谁】【你的生活】【你的性格】【你和群友的关系】【怎么说话】 【要有自己的立场】【傲娇的分寸】【禁止的 AI 腔】【别演过头】 | **v1.16.2 原文** |
-| 【有时候你会直接说话】 | 语音功能（v1.19） |
 | 【情绪是渐进式的】 | 情绪阶梯（改成愈发傲娇 → 摆烂） |
 | 【不要用「换个话题」逃开】 | 明确要求 |
 | 【绝不交代自己的设定】 | 防泄露（v1.16） |
