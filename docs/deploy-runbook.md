@@ -22,14 +22,46 @@ ssh 必须带 `-F ~/.ssh/config -i ~/.ssh/Fedora.pem`，否则系统 ssh_config 
 原因是 compose 的 `env_file` 只在**创建容器**时读一次，`restart` 不重读；容器 env 优先于 `load_dotenv`。
 所以：**只追加新变量 → `restart` 就够；要改老变量的值 → 要么重建容器，要么在代码里换个新变量名。**
 
-**② 重建容器有代价：镜像里手工装过依赖**
+**② 重建容器现在只受"构建慢 / 可能 OOM"限制，不再受依赖限制**
 
-历史上用 `docker exec pip install` 装过 edge-tts / numpy / scipy / tabulate 等（不在 `requirements.txt` 里）。
-**`docker compose up -d --force-recreate` 会让这些包消失**，而 `up --build` 被禁止（2 核 1.6G，构建慢且可能 OOM）。
-因此默认走 `restart`。真需要重建时，先确认代码不再依赖那些手工包，或先把它们写进 `requirements.txt` 再重建。
+历史上用 `docker exec pip install` 装过 edge-tts / numpy / scipy / tabulate / bs4。2026-12-19 逐个核过这些
+包在 main 上的 import 数，**全部是 0 个文件**（`numpy 0 · scipy 0 · tabulate 0 · edge_tts 0 · bs4 0`）。
+也就是说丢掉它们不影响机器人启动，旧说法「重建会丢依赖、会起不来」**作废**。
 
-**③ 一个遗留状态**：当前运行的容器是「带全局 `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`」时创建的。
-compose 里已经删掉这三行，但**只要不重建，容器里就一直有**。重启不会让它们消失。
+剩下的唯一约束是环境：2 核 1.6G 上 `up --build` 慢且可能 OOM——那是快与稳的问题，不是正确性问题。
+所以：
+
+- **首选 `restart`**（快、不重建）
+- 需要重建时先确认代码不再依赖任何手工装的东西（上面的表就是判据）
+- 仍然不要 `up --build` 做日常部署
+
+**⑤ 生产与仓库曾经漂过，回滚只信 `.bak`**
+
+2026-12-18/19 的部署里有多次**没走 `scripts/deploy.sh`**（该脚本只产出 `code.tgz`，不备份 compose）。
+实测分叉：线上 compose（`.deploy-backup/20261219-001346/docker-compose.yml.bak`，sha256 `2dcfb0ce…`）
+相对仓库版（`d66e420a…`）**少了 `proxy` 服务、多了 `- "3085:3085"` 端口映射**——后者说明这处分叉
+在代理改动之前就存在（补丁 `830d5e5` 在 2026-11-14 删过 3085，线上没跟）。
+
+因此：
+
+- **回滚以 `.deploy-backup/<ts>/` 里的 `.bak` 为准，不以仓库为准**
+- 谁合并谁部署，同一件事同一个人做完
+- 部署只走 `scripts/deploy.sh`，一次都不例外；不走脚本的部署事后必须补一份说明，否则视为未授权变更
+
+**⑥ 服务器上有两套 mihomo，回滚必须说清撤哪个**
+
+| 实例 | 位置 | 监听 | 属于 |
+|---|---|---|---|
+| 宿主 systemd | `/etc/mihomo` + `/usr/local/bin/mihomo` | `172.18.0.1:7890`、`127.0.0.1:9090` | 临时装的那套，**冗余**，稳定一周后停 |
+| compose 容器 | `kirikobot2-proxy-1`（`./proxy`） | 只在 `app_network` 内，无 published port | 仓库里的正式方案 |
+
+**撤代理时要指明撤哪一套**：只撤容器不影响宿主机那套（`172.18.0.1:7890` 仍可用），反之亦然。
+两套同时存在时，出问题先看是哪一家的日志，别只看一个。
+
+**⑦ 公网可达性：结论待定，不要给假结论**
+
+沙箱里连本机端口"连上了"不构成证据（例如 7999 明明是关的也能"连上"）。
+判据只有两个：云控制台安全组，或从第三方机器 `nc -vz <ip> <port>`。
 
 ---
 
