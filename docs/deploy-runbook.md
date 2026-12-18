@@ -190,3 +190,11 @@ ssh … 'sha256sum /root/kirikobot/KirikoBot/main.py'
    - 宿主机 systemd `mihomo.service`（`/usr/local/bin/mihomo`，绑 `172.18.0.1:7890` + `127.0.0.1:9090`）——撤法是 `systemctl disable --now mihomo`。
    两套都能出网；撤错等于没撤。长期只留一套，别留两条出口（出问题时分不清该看谁的日志）。
 6. **公网可达性不要在沙箱里判断**：沙箱里连任何地址都会「成功」，测出来的是假结论。判据只有两个——云控制台安全组，或从第三方机器 `nc -vz <ip> <port>`。
+7. **改什么用什么命令，别混**：
+   - **改代码**（`KirikoBot/*.py`、`templates`、`static`、`requirements.txt`）→ `scripts/deploy.sh`（内部是 `docker compose restart`），不重建容器，不丢 `docker exec pip install` 装过的东西。
+   - **改 `docker-compose.yml` / `.env`** → 必须 `docker compose up -d <service>` 让容器**重建**。`env_file` 与 `environment` 只在创建容器时读一次，`restart` 不会重读——用 restart 会得到「文件里写了、容器里没有」。
+   - 两者都改 → 先 `deploy.sh` 同步代码，再 `up -d` 重建；重建前后各做一次快照。
+8. **仓库 compose 必须与线上行为等价**：不允许「仓库已经改成新设计、代码还没跟上」的差异跨 PR 挂着。要么同一次 PR 里补齐，要么把临时方案连同理由写进注释（例如当前 `my-robot` 的全局代理 env 就是临时方案，等调用层 `AI_PROXY` 落地再删）。
+9. **每次部署前先在群里留一行「要部署 <sha>」**，部署完再留一行结果（sha / 快照路径 / healthz / 启动行 / traceback 计数）。事后补报不算事前通知。
+10. **谁合并谁部署**：同一件事由同一个人做完，中间不换手——换手时上下文丢失，是今晚几次"线上有、仓库没有"的直接成因。
+11. **对账只比文件内容，不报 commit sha 当结论**：历史被重写过，commit sha 会变，文件 sha256 不会。固定格式：本机 `git show <sha>:<file> | sha256sum` vs 线上 `sha256sum <file>`，逐个相等才叫「线上 = 该版本」。
