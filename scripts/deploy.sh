@@ -65,7 +65,8 @@ RSYNC_ARGS+=(--include='/templates/***' --include='/static/***' --include='/*.py
 # 只同步 git 跟踪的文件：未提交/未跟踪的 WIP（如 dsh_plugins.py、tts_*.py）
 # 一律不上线。删除文件不会被同步删除（本流程不删除远端文件），需人工处理。
 TRACKED_LIST="$(mktemp)"
-trap 'rm -f "$TRACKED_LIST"' EXIT
+REMOTE_REQ_FILE="$(mktemp)"
+trap 'rm -f "$TRACKED_LIST" "$REMOTE_REQ_FILE"' EXIT
 git -C "$REPO_ROOT" ls-files -- \
     'KirikoBot/*.py' 'KirikoBot/templates' 'KirikoBot/static' 'KirikoBot/requirements.txt' \
     | sed 's|^KirikoBot/||' > "$TRACKED_LIST"
@@ -124,15 +125,24 @@ remote "test -w '$REMOTE_SRC'" || { err "远端目录不可写: $REMOTE_SRC"; ex
 remote "cd '$REMOTE_DIR' && docker compose config --services" | grep -qx "$SERVICE" \
     || { err "远端 compose 里没有服务 $SERVICE"; exit 1; }
 if [[ -f "$LOCAL_SRC/requirements.txt" ]]; then
-    REMOTE_REQ=$(remote "cat '$REMOTE_SRC/requirements.txt' 2>/dev/null || true")
-    if ! diff -q <(printf '%s\n' "$REMOTE_REQ") "$LOCAL_SRC/requirements.txt" >/dev/null 2>&1; then
-        ADDED=$(requirements_added_count "$LOCAL_SRC/requirements.txt" "$REMOTE_REQ")
+    remote "cat '$REMOTE_SRC/requirements.txt' 2>/dev/null || true" > "$REMOTE_REQ_FILE"
+    if ! diff -q "$REMOTE_REQ_FILE" "$LOCAL_SRC/requirements.txt" >/dev/null 2>&1; then
+        ADDED=$(requirements_added_count "$LOCAL_SRC/requirements.txt" "$(cat "$REMOTE_REQ_FILE")")
         if [[ "$ADDED" != "0" ]]; then
-            err "本地 requirements.txt 有 $ADDED 行远端不存在的依赖：重启不会安装它们"
-            err "本流程禁止重建镜像；请先人工确认依赖已装进镜像，再部署代码"
-            exit 1
+            NEW_PKGS=$(requirements_new_packages "$LOCAL_SRC/requirements.txt" "$REMOTE_REQ_FILE")
+            if [[ -n "$NEW_PKGS" ]]; then
+                err "本地 requirements.txt 有远端不存在的依赖：$(printf '%s' "$NEW_PKGS" | tr '\n' ' ')"
+                err "本流程禁止重建镜像；请先人工确认依赖已装进镜像，再部署代码"
+                exit 1
+            fi
+            BOUNDS=$(requirements_bound_changes "$LOCAL_SRC/requirements.txt" "$REMOTE_REQ_FILE")
+            log "requirements.txt 只有同名包的版本约束变化，校验容器内已装版本"
+            requirements_installed_ok "$BOUNDS" \
+                || { err "版本约束变化未通过容器校验，拒绝部署"; exit 1; }
+            log "容器内已装版本满足新约束，无需重建镜像"
+        else
+            log "requirements.txt 仅删除了远端已有依赖，将一并同步（不需要重建）"
         fi
-        log "requirements.txt 仅删除了远端已有依赖，将一并同步（不需要重建）"
     fi
 fi
 
