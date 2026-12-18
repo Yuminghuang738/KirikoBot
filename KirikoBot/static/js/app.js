@@ -463,6 +463,23 @@ function chainBlock(x){
 }
 
 // ── Chat ──
+// 「这条回复是哪个模型生成的」——给调试看的小标签，不抢主信息。
+// provider / model 都是字符串；老数据没有字段、用户消息是空串，一律返回空串，
+// 调用方据此整个不渲染，不显示占位、也不显示 [object Object]。
+function modelShortLabel(provider, model){
+  const p=(typeof provider==='string'?provider:'').toLowerCase().trim();
+  const m=(typeof model==='string'?model:'').toLowerCase().trim();
+  if(m.indexOf('gemini')===0)return 'Gemini';
+  if(m.indexOf('deepseek')===0){
+    const v=m.match(/v(\d+(?:\.\d+)?)/);
+    return v?'DS-'+v[1]:'DS';
+  }
+  if(m){const seg=m.split(/[-_.]/)[0].slice(0,10);return seg.charAt(0).toUpperCase()+seg.slice(1);}
+  if(p==='gemini')return 'Gemini';
+  if(p==='deepseek')return 'DS';
+  return p?p.charAt(0).toUpperCase()+p.slice(1).slice(0,10):'';
+}
+
 async function chatHTML(){
   let d={records:[]};try{d=await fetch('/api/history').then(r=>r.json())}catch(_){}
   const roleMeta={user:['👤','u','用户'],assistant:['🤖','a','Kiriko'],system:['⚙️','t','系统'],tool:['🔧','t','工具']};
@@ -478,10 +495,13 @@ async function chatHTML(){
   } else {
     d.records.forEach(x=>{
       const m=roleMeta[x.role]||['💬','u',x.role||'?'];
+      // 只有助手回复有模型信息；空值不渲染（老数据没有这两个字段）。
+      const modelLabel=x.role==='assistant'?modelShortLabel(x.provider,x.model):'';
+      const modelFull=x.role==='assistant'?String(x.model||x.provider||''):'';
       h+=`<div class="item">
         <div class="iava">${m[0]}</div>
         <div class="imain">
-          <div class="ititle"><span class="tag ${m[1]}">${esc(m[2])}</span>${x.has_tools?'<span class="tag t">🔧 调用工具</span>':''}</div>
+          <div class="ititle"><span class="tag ${m[1]}">${esc(m[2])}</span>${modelLabel?`<span class="tag mdl" title="${esc(modelFull)}">${esc(modelLabel)}</span>`:''}${x.has_tools?'<span class="tag t">🔧 调用工具</span>':''}</div>
           <div class="isub">${esc(String(x.content||'').slice(0,200))}</div>
           ${chainBlock(x)}
         </div>

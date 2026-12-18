@@ -651,6 +651,8 @@ tbody tr:hover td { background: var(--card-2); }
 .tag.u { color: var(--blue); background: var(--blue-soft); }
 .tag.a { color: var(--accent-deep); background: var(--accent-soft); }
 .tag.t { color: var(--purple); background: var(--purple-soft); }
+/* 模型名：调试用，比角色标签更淡，不抢主信息 */
+.tag.mdl { color: var(--muted); background: var(--card-2); font-weight: 600; }
 .tag.ok { color: var(--green); background: var(--green-soft); }
 .tag.warn { color: var(--yellow); background: var(--yellow-soft); }
 .tag.err { color: var(--red); background: var(--red-soft); }
