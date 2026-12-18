@@ -105,7 +105,8 @@ def load_history(db: Any, uid: str, gid: str | None,
 
 def save_turn(db: Any, uid: str, gid: str | None, user_msg: str, ai_text: str,
               reasoning: str = "", tool_chain: str = "",
-              handled: bool = False, provider: str = "", model: str = "") -> None:
+              handled: bool = False, provider: str = "", model: str = "",
+              fallback: str = "") -> None:
     """Persist one conversation turn.
 
     Both halves are written together, or neither is. A lone user row is not a
@@ -121,6 +122,12 @@ def save_turn(db: Any, uid: str, gid: str | None, user_msg: str, ai_text: str,
     The assistant row carries this turn's thinking chain and tool chain, so
     the user can later ask "what were you thinking" about this reply (and the
     dashboard's conversation log can show the chain).
+
+    `provider` / `model` are the backend that ACTUALLY answered — after a
+    fallback that is the backend that ended up serving the turn, not the one
+    that failed. `fallback` names the one it fell back from and why
+    (``"antigravity:quota"``), which is what the replay explains. All three are
+    attribution only: stored and displayed, never fed back into the prompt.
     """
     if not (ai_text and ai_text.strip()) and not handled:
         return
@@ -129,6 +136,6 @@ def save_turn(db: Any, uid: str, gid: str | None, user_msg: str, ai_text: str,
         # 模型信息只挂在 assistant 行上：用户行不是模型说的
         db.deposit_chat_history("assistant", uid, gid, ai_text or "",
                                 tool_chain, "", reasoning,
-                                provider=provider, model=model)
+                                provider=provider, model=model, fallback=fallback)
     except Exception:
         logger.debug("chat_history.save_turn 忽略了异常", exc_info=True)

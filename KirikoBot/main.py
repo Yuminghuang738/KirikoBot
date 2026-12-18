@@ -236,11 +236,34 @@ SELF_CONTAINED_TOOLS = {
 def _load_history(uid: str, gid: str | None) -> list[dict[str, Any]]:
     return load_history(db, uid, gid)
 
+def _attribution(ai: Any) -> dict[str, str]:
+    """这一轮是谁答的：provider / model / 从哪回落。
+
+    优先取 provider 层记的**实际成功**值（``answered_provider`` /
+    ``answered_model``，回落了就是回落后的那个）。那批属性还没落地时退回
+    「当前实际落点」——`ai_capabilities.current()` 已经把开关、SDK、key 是否
+    可用都解析成真实那一跳，所以现在也能记对；上线后自动升级成逐轮真值。
+    取不到就留空串：宁可不写归属，也不写错的归属。
+    """
+    provider = str(getattr(ai, "answered_provider", "") or "")
+    model = str(getattr(ai, "answered_model", "") or "")
+    fallback = str(getattr(ai, "answered_fallback", "") or "")
+    if not provider:
+        try:
+            provider = ai_capabilities.current().name
+        except Exception:
+            provider = ""
+    if not model:
+        model = str(getattr(ai, "model_type", "") or "")
+    return {"provider": provider, "model": model, "fallback": fallback}
+
+
 def _save_turn(uid: str, gid: str | None, user_msg: str, ai_text: str,
                reasoning: str = "", tool_chain: str = "",
-               handled: bool = False, provider: str = "", model: str = "") -> None:
+               handled: bool = False, provider: str = "", model: str = "",
+               fallback: str = "") -> None:
     save_turn(db, uid, gid, user_msg, ai_text, reasoning, tool_chain, handled,
-              provider=provider, model=model)
+              provider=provider, model=model, fallback=fallback)
 
 
 def _memory_context(robot: Any) -> tuple[list[dict[str, Any]], str, bool]:
@@ -836,8 +859,7 @@ def main_logic(robot: RobotServer) -> None:
                    # answered even though final_text stayed empty.
                    handled=handled,
                    # 这一轮实际是谁说的：回落时 explain_self 要靠它解释原因
-                   provider=ai_capabilities.active_provider_name(),
-                   model=getattr(ai, "model_type", "") or "")
+                   **_attribution(ai))
         _schedule_memory_summary(executor, robot, memory_on)
         if final_text:
             robot.reply_chunked(final_text)

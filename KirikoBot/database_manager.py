@@ -167,12 +167,18 @@ class DatabaseManager:
                     pass  # Column already exists
                 # 每条回复实际用的是哪个模型 / 哪家 provider。explain_self 会显示
                 # 它，回落时用户能一眼看出「为什么今天变笨了」。老数据留空。
-                for col in ("provider", "model"):
-                    try:
+                # fallback 记「从哪回落、为什么」（形如 "antigravity:quota"）：
+                # provider 只存**成功**的那个，没有这一列就分不清「本来就走
+                # deepseek」和「Gemini 挂了回落过来」。
+                # 这三列只做归属，不进 prompt——history 的每条 SQL 都显式列字段，
+                # 不许 SELECT *。
+                # 用 PRAGMA 探测再补列，不靠吞异常：老库（无这三列）、
+                # #117 后的库（已有 provider/model）、半迁移库都能跑，重复执行安全。
+                existing_cols = {row[1] for row in connect.execute("PRAGMA table_info(history)")}
+                for col in ("provider", "model", "fallback"):
+                    if col not in existing_cols:
                         connect.execute(
                             f"ALTER TABLE history ADD COLUMN {col} TEXT DEFAULT ''")
-                    except sqlite3.OperationalError:
-                        pass  # Column already exists
                 connect.execute(
                     """CREATE TABLE IF NOT EXISTS tarot_history(
                         id        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -557,15 +563,22 @@ class DatabaseManager:
         self, role: str, user_id: str, group_id: str | None,
         content: str, tool_calls: str, tool_call_id: str,
         reasoning: str = "",
-        provider: str = "", model: str = "",
+        provider: str = "", model: str = "", fallback: str = "",
     ) -> None:
+        """写一行对话。
+
+        `provider` / `model` 是**实际成功**回答的那一跳（回落了就是回落后的
+        那个），`fallback` 记从哪回落、为什么，形如 ``"antigravity:quota"``。
+        用户行三列皆空；本功能之前写的老行也一样。
+        """
         self.deposit(
             "history",
             "(role, user_id, group_id, content, tool_calls, tool_call_id, "
-            "reasoning, provider, model)",
-            "(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "reasoning, provider, model, fallback)",
+            "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (role, user_id, group_id, content, tool_calls, tool_call_id,
-             reasoning[:8000], (provider or "")[:40], (model or "")[:80]),
+             reasoning[:8000], (provider or "").strip()[:64],
+             (model or "").strip()[:128], (fallback or "").strip()[:64]),
         )
 
     def get_last_bot_turn(self, user_id: str, group_id: str | None) -> dict[str, Any] | None:
@@ -577,7 +590,8 @@ class DatabaseManager:
         """
         try:
             rows = self.fetch_data(
-                "SELECT content, tool_calls, reasoning, timestamp, provider, model "
+                "SELECT content, tool_calls, reasoning, timestamp, "
+                "       provider, model, fallback "
                 "FROM history "
                 "WHERE role = 'assistant' AND user_id = ? AND IFNULL(group_id,'') = ? "
                 "ORDER BY id DESC LIMIT 1",
@@ -590,7 +604,8 @@ class DatabaseManager:
             return None
         return {"content": rows[0][0], "tool_calls": rows[0][1] or "",
                 "reasoning": rows[0][2] or "", "timestamp": rows[0][3],
-                "provider": rows[0][4] or "", "model": rows[0][5] or ""}
+                "provider": rows[0][4] or "", "model": rows[0][5] or "",
+                "fallback": rows[0][6] or ""}
 
     def deposit_tarot_history(self, user_id: str, card_name: str) -> None:
         self.deposit("tarot_history", "(user_id, card_name)", "(?, ?)", (user_id, card_name))
@@ -2071,13 +2086,15 @@ class DatabaseManager:
     def get_all_history(self, limit: int = 50) -> list[dict[str, Any]]:
         rows = self.fetch_data(
             "SELECT user_id, group_id, role, substr(content,1,200), tool_calls, "
-            "       timestamp, reasoning "
+            "       timestamp, reasoning, provider, model "
             "FROM history ORDER BY id DESC LIMIT ?", (limit,)
         )
         return [
             {"user_id": r[0], "group_id": r[1], "role": r[2],
              "content": r[3], "has_tools": bool(r[4]), "time": r[5],
-             "tool_calls": r[4] or "", "reasoning": r[6] or ""}
+             "tool_calls": r[4] or "", "reasoning": r[6] or "",
+             # 用户行和老数据都是空串，面板据此隐藏标签，不要印「（空）」
+             "provider": r[7] or "", "model": r[8] or ""}
             for r in rows
         ]
 

@@ -1239,6 +1239,13 @@ class ExplainSelfTool:
         "qwen3.5-omni-flash": "Qwen3.5 Omni Flash",
     }
 
+    # 归属里存的是后端自己的名字（metrics 也这么记）；回放里说人话。
+    PROVIDER_LABELS = {"antigravity": "Gemini", "gemini": "Gemini"}
+    # history.fallback 形如 "antigravity:quota"。
+    FALLBACK_REASONS = {"quota": "额度耗尽", "timeout": "超时", "rate_limit": "限流"}
+    # 同一家在不同层的两个名字：比较「当时」和「现在」之前先归一。
+    PROVIDER_ALIASES = {"gemini": "antigravity", "gateway": "deepseek"}
+
     @classmethod
     def _model_line(cls, last: dict[str, Any]) -> list[str]:
         """「模型」那一节。老数据的 provider/model 是空的，整段省略。"""
@@ -1247,21 +1254,65 @@ class ExplainSelfTool:
         if not model and not provider:
             return []
 
-        label = cls.MODEL_DISPLAY.get(model, model) if model else ""
+        label = cls.MODEL_DISPLAY.get(model, "") if model else ""
         shown = f"{label}（{model}）" if label and label != model else (model or provider)
         out = [f"模型：{shown}"]
 
-        # 这一轮实际跑的 provider 和现在配置的不一样 = 当时回落过。
-        # 原因存不下来（额度/超时/没 key 都可能），所以只说事实、给常见原因。
+        note = cls._fallback_note((last.get("fallback") or "").strip(), provider)
+        if note:
+            out.append(f"      ↳ {note}")
+        return out
+
+    @classmethod
+    def _fallback_note(cls, raw: str, provider: str) -> str:
+        """回落说明。有记录就用记录，没有才退回去比较配置。
+
+        ``"antigravity:quota"`` → ``"Gemini 额度耗尽后自动回落"``。
+        """
+        if raw:
+            origin, sep, reason = raw.partition(":")
+            if not sep:                  # 只有原因、没有来源
+                origin, reason = "", raw
+            label = cls.PROVIDER_LABELS.get(origin.strip().lower(), origin.strip())
+            reason = reason.strip()
+            detail = cls.FALLBACK_REASONS.get(reason.lower()) or (
+                f"失败（{reason}）" if reason else "失败")
+            return f"{label} {detail}后自动回落" if label else f"{detail}后自动回落"
+
+        # 老行（或还没接上 answered_fallback 时）没有记录，只能看「当时记的」
+        # 和「现在配置解析出来的」是否不一致。不一致只说事实 + 常见原因，
+        # 不假装知道是额度还是超时——三种都可能。
         try:
             import ai_capabilities
-            configured = ai_capabilities.active_provider_name()
+            configured = ai_capabilities.current().name
         except Exception:
             configured = ""
-        if provider and configured and provider != configured:
-            out.append(f"      ↳ 这一轮实际走的是 {provider}（当前配置为 {configured}；"
-                       f"额度耗尽、超时或未配置 key 时会自动回落）")
-        return out
+        if not (provider and configured):
+            return ""
+        if cls._norm(provider) == cls._norm(configured):
+            return ""
+        return (f"这一轮实际走的是 {provider}（当前配置为 {configured}；"
+                f"额度耗尽、超时或未配置 key 时会自动回落）")
+
+    @classmethod
+    def _norm(cls, provider: str) -> str:
+        low = (provider or "").strip().lower()
+        return cls.PROVIDER_ALIASES.get(low, low)
+
+    @classmethod
+    def _reasoning_text(cls, last: dict[str, Any]) -> str:
+        """思维链原文；没有链条时说清楚**为什么**没有。
+
+        Gemini 这条链路本来就不返回思维链，用 DeepSeek 那句「思考模式可能被
+        关掉了」解释它，是在给用户指错方向。
+        """
+        reasoning = (last.get("reasoning") or "").strip()
+        if reasoning:
+            return reasoning
+        provider = cls._norm(last.get("provider") or "")
+        if provider == "antigravity":
+            return "（Gemini 不返回思维链）"
+        return "（这一轮没有思维链：思考模式可能被关掉了）"
 
     def _render(self, last: dict[str, Any]) -> str:
         lines = ["【上一轮原始记录 · 调试输出】"]
@@ -1269,10 +1320,9 @@ class ExplainSelfTool:
             lines.append(f"时间：{last['timestamp']}")
         lines.extend(self._model_line(last))
 
-        reasoning = (last.get("reasoning") or "").strip()
         lines.append("")
         lines.append("── 思维链原文 ──")
-        lines.append(reasoning or "（这一轮没有思维链：思考模式可能被关掉了）")
+        lines.append(self._reasoning_text(last))
 
         chain: list[dict[str, Any]] = []
         if last.get("tool_calls"):
