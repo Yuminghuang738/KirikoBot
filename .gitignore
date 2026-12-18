@@ -33,6 +33,10 @@ env/
 *.db-wal
 *.sqlite
 *.sqlite3
+# 数据库同步/迁移的临时产物：中间多一段 .new- / .local-before-sync.，
+# 上面几条规则匹配不到，漏一次就是几十 MB 进历史（清历史要重写全部 commit）
+*.db.new-*
+*.db.local-before-sync.*
 
 # ====================
 # Music Cache

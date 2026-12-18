@@ -257,6 +257,10 @@ scripts/rollback.sh --latest
 - 部署前把代码打 tar 到 `/root/kirikobot/.deploy-backup/<时间戳>/code.tgz`
 - 部署后验收 `healthz`、容器状态、日志无 traceback；失败直接打印回滚命令
 - 服务器是 2 核 1.6G：**不在上面跑构建和测试**
+- 服务器上另有一个 **mihomo 内网代理**（compose 服务 `proxy`），只给 Google 系服务
+  出站用；配置与节点在 `/root/kirikobot/proxy/`，**不进仓库**，换机器时要单独
+  迁移。机器人侧靠 `HTTPS_PROXY` + `NO_PROXY` 分流：DeepSeek、QQ、网易云和内部
+  服务全部直连（详见 `docker-compose.yml` 的注释）
 
 ---
 
