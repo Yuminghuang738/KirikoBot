@@ -1,5 +1,11 @@
 # 分支与孤儿 commit 档案
 
+> **2026-12-19 说明**：仓库做过一次 `git filter-repo` 历史重写，**所有旧 sha 都已作废**。
+> 本文里出现的旧 sha（如 `0efc681`、`c702245`）**只作为历史记录出现，`git cat-file` 查不到**，
+> 不要拿去 checkout 或比对。`refs/archive/orphan/<12位>` 里的**名字也不是对象 id**——
+> 重写后 ref 名保留了下来，但它指向的是一个全新对象（例：`refs/archive/orphan/01969d8f105d`
+> → 对象 `f6fd8df92f66…`）。权威列表看 `git for-each-ref refs/archive/orphan`（当前 145 条）。
+
 2026-12-18 分支清理的完整留档。清理前本地 97 条分支 + 2 条远端，清理后 4 条（main + 3 条活动分支）。
 
 ## 规矩（此后生效）
@@ -8,7 +14,15 @@
 2. 孤儿 commit 已用 `refs/archive/orphan/<sha>` 永久钉住（145 个），`git gc --prune=now` 不会清掉。
 3. 完整对象备份：服务器 `/root/kirikobot-archive/kirikobot-orphans-2026-12-18.bundle`（145 refs，195M，sha256 `148b2491dea530fbc7a2f0f29c80df4c…`）。
    恢复方式：`git fetch <bundle> 'refs/archive/orphan/*:refs/archive/orphan/*'`（需在本仓库内，因为 bundle 排除了 main 已有对象）。
-4. 判定分支内容是否已在 main 的方法：squash 合并会让 `git branch --merged` 误报，用 `git cherry main <branch>`，无 `+` 行即内容已在 main。
+4. 判定分支内容是否已在 main 的方法：`git branch --merged` 和 `git cherry` 在 **squash 合并**下都会误报（squash 把 N 个 commit 压成 1 个，逐 commit 的 patch-id 对不上，`git cherry` 会全打 `+`）。可靠判据是**逐文件比内容**：
+   ```bash
+   base=$(git merge-base origin/main <branch>)
+   for f in $(git diff --name-only $base <branch>); do
+     [ "$(git rev-parse origin/main:$f)" = "$(git rev-parse <branch>:$f)" ] \
+       && echo "SAME $f" || echo "DIFF $f"
+   done
+   ```
+   全 SAME = 内容已在 main，可删。有 DIFF 就得看是「main 更新」还是「分支真有增量」。
 
 ## 一、已删除的分支（94 条）
 
@@ -261,12 +275,62 @@
 
 ## 三、保留下来的分支
 
-| 分支 | 用途 |
-|---|---|
-| `main` | 唯一发布分支 |
-| `fix/antigravity-hardening` | PR #95 纯加固（活动） |
-| `feat/antigravity-provider` | #94 已合并；worktree `.worktrees/antigravity` 还占用，收工后删 |
-| `feat/dashboard-api-contract` | worktree `.worktrees/yui-frontend` 占用，收工后删 |
-| `feat/dashboard-dsh-removal` | Yui 的 DSH 移除前端半边，等后端移除 PR 同窗口 |
+| 分支 | 状态（2026-12-18 23:50 核对） | 处置 |
+|---|---|---|
+| `main` | 唯一发布分支（此表是 2026-12-19 的历史快照，当前 main 的 sha 请现取 `git rev-parse origin/main`） | — |
+| `fix/antigravity-hardening` | #95 已合并（`c702245`），4 个文件与 main 逐字节相同 | tag `archive/fix-antigravity-hardening` → 删 |
+| `feat/dashboard-api-contract` | #96 已合并（`0efc681`），3 个文件与 main 相同 | tag `archive/feat-dashboard-api-contract` → 删 |
+| `feat/antigravity-provider` | #94 已合并；仅 `ai_server.py`/`antigravity_provider.py`/同名单测与 main 不同，差异全是 #95 加固**后来加的**（main 更新） | tag `archive/feat-antigravity-provider` → 删 |
+| `feat/dashboard-dsh-removal` | 未合并，worktree `.worktrees/yui-dsh` 占用，等 DSH 后端移除 PR 同窗口 | 保留 |
+| `docs/branch-archive` | 本文档所在分支，文档尚未进 main | 提 PR 合入后删 |
+| `feat/ai-capability-layer`、`feat/ai-provider-standardize` | 2026-12-18 新出现的活动分支（各自只领先 main 1 个 commit） | 保留，等 PR |
 
 归档 tag：`archive/affection-events-and-profile-v2`、`archive/release-v1.6.0`、`archive/eval-hint-variant`、`archive/eval-ab-baseline-and-lock`（后两个此前已有）。
+
+## 四、orphan refs 命名去重（2026-12-18）
+
+此前 `refs/archive/orphan/*` 同时存在两套命名：`<12位>` 和 `<完整40位>`，共 290 条，指向同一批 145 个 commit。已统一成 12 位。
+
+| 项 | 结果 |
+|---|---|
+| 去重前 | 290 条（145 × 12位 + 145 × 40位） |
+| 去重前校验 | 145 对逐条比对 objectname，`matched_same_sha=145 mismatch=0 no_short=0` |
+| 去重操作 | `git update-ref -d` 删除 40 位那一套，保留 12 位 |
+| 去重后 | 145 条，全是 12 位 |
+| 映射备份 | `.git/sora/archive-refs-before-dedupe-20261218.txt`（290 行，refname + sha） |
+| 损失检查 | fsck 不可达对象前后一致、**0 个不可达 commit**（判定标准只看 commit，不看 blob 总数） |
+
+`git fsck --unreachable` 的总行数不为 0 是正常的（历史重写后还留着一些未打包的 blob/tree）；**判定标准只看「unreachable commit == 0」**，不要看总行数——这些 blob 已经不是贴纸了（贴纸对象已归零）。
+
+## 五、gc 政策（硬规矩，合并前必读）
+
+1. **删分支的唯一姿势**：`git tag archive/<分支名> <sha>` → 确认 tag 指向正确 → `git branch -D <分支名>`。禁止裸 `-D`。
+2. **禁止 `git gc --prune=now` 与 `git gc --aggressive`**。日常只允许 `git gc --auto`；手动整理用 `git gc --prune=2.weeks.ago`。
+   理由：now 会一次性清掉全部不可达 blob（数量随对象进出漂动，别把具体数字写死）；其中一部分是尚未归档的历史残留，先留缓冲。
+3. **删分支前跑一遍体检**：`git fsck --unreachable | grep 'unreachable commit'` 必须是空输出。有输出就先 tag 钉住再动。
+4. **判「内容是否已在 main」按上面规矩 4 的逐文件比对**，别用 `git branch --merged` 或 `git cherry`（squash 合并下都会误报）。
+5. **贴纸历史已于 2026-12-19 用 `git filter-repo` 清掉（已完成，不要再做第二次）**：表情包（`KirikoBot/stickers/`，含改名前的旧路径 `QQRobot/stickers/`）与 `robot.db.bak` 已从全部历史移除，`.git` 从 GB 级降到 **~19MB**，`git rev-list --objects --all | grep -c 'KirikoBot/stickers/'` = **0**。
+   **保留的规则**：贴纸和 DB 备份都是**运行时数据，不许进仓库**（`.gitignore` 里有 `KirikoBot/stickers/`、`*.db.new-*`、`*.db.local-before-sync.*`）。
+   **再重写要满足的代价条款仍然有效**：任何再次改写历史的操作会换掉所有 commit sha、作废所有人的对账与审查记录，必须事先 announce + 全量 bundle 备份 + 用户明确点头，并且是单独窗口。**默认永不执行。**
+6. **bundle 兜底**：`/root/kirikobot-archive/kirikobot-orphans-2026-12-18.bundle`（195M，145 refs）是这批对象的离仓副本；仓库重建后再被清理时从这里取回。
+
+## 六、依赖一致性的验收方式
+
+判定「某个包能不能从 requirements.txt 删 / 镜像里这个包用不用留」，**唯一标准是代码里有没有 import 它**，不是比对镜像里装了什么，也不是「镜像里有所以必须保留」——那个思路会把垃圾一直供着。
+
+```bash
+# 对 requirements.txt 里每个包跑一遍，0 处输出 = 代码不依赖它
+grep -rn --include='*.py' -E '^\s*(import|from)\s+(<包名>)' KirikoBot/
+# 也要看动态导入：__import__ / importlib.import_module 里出现包名字符串
+```
+
+2026-12-18 实测结论：
+
+| 包 | 代码里 import 数 | 结论 |
+|---|---|---|
+| `numpy`、`scipy`、`tabulate`、`bs4` | **0** | 镜像里的纯垃圾，重建不会丢任何在用的东西 |
+| `edge_tts` | 0 处（**历史**：曾仅被 `tts_engine.py:2`、`tts_service.py:13` 引用，这两份死代码已随语音功能下线删除，现文件不存在） | 已删除，符合预期 |
+| `beautifulsoup4` | 0 | 早在 `92702c6`（删新闻爬虫）就从 requirements.txt 移除了，现在不在里面 |
+
+**`docker compose up --build` 的禁令保留，但理由换成**：服务器 2 核 1.6G，在上面构建又慢又可能 OOM，而且当前不需要重建镜像。
+**不要再用「重建会丢依赖」当理由**——已核实不成立。requirements.txt 与镜像的剩余差异属于「镜像有闲杂包」，等 tts 删干净后，下次有正当理由重建时一起清，在那之前不用管。
