@@ -129,13 +129,8 @@ class Config:
     MAX_RETRIES: Final[int] = 3
 
     # ── AI usage metrics ──────────────────────────────
-    # Peak rates in USD per 1M tokens for deepseek-flash (off-peak is half).
-    # Defaults match https://api-docs.deepseek.com/quick_start/pricing — prices
-    # change, so override in .env rather than editing code.
-    AI_PRICE_CACHE_HIT: Final[float] = float(os.getenv("AI_PRICE_CACHE_HIT") or 0.006)
-    AI_PRICE_CACHE_MISS: Final[float] = float(os.getenv("AI_PRICE_CACHE_MISS") or 0.30)
-    AI_PRICE_OUTPUT: Final[float] = float(os.getenv("AI_PRICE_OUTPUT") or 1.20)
-    # Peak hours are 01:00-04:00 and 06:00-10:00 UTC, Mon-Fri.
+    # 只记次数 / token / 延迟 / 成败，不算钱：单价只对 DeepSeek 有效，换成别家
+    # provider 就是假数字，而 token 数留着，将来要算随时能算。
     AI_METRICS_ENABLED: Final[bool] = os.getenv("AI_METRICS_ENABLED", "1") == "1"
 
     # ── Data retention & backups ──────────────────────    # Raw message tables grow forever otherwise. 0 disables pruning.

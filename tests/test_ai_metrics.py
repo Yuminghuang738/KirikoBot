@@ -1,9 +1,13 @@
-"""AI usage instrumentation: usage parsing, recording, aggregation and cost."""
+"""AI usage instrumentation: usage parsing, recording, aggregation.
+
+成本估算已整条下线（见 TestCostIsGone）：这里只关心 token / 延迟 / 成败。
+"""
 from __future__ import annotations
 
 import pytest
 
 from ai_metrics import extract_usage, record, set_sink, timed
+from database_manager import DatabaseManager
 
 
 @pytest.fixture(autouse=True)
@@ -55,7 +59,7 @@ class TestRecord:
         assert entry["prompt_tokens"] == 10
         assert entry["success"] == 0
         assert entry["error"] == "boom"
-        assert 0 <= entry["utc_hour"] <= 23
+        assert "utc_hour" not in entry
 
     def test_a_failing_sink_never_propagates(self):
         def boom(_entry):
@@ -91,30 +95,32 @@ class TestTimed:
         assert "nope" in seen[0]["error"]
 
 
-class TestCostModel:
-    def test_peak_is_double_off_peak(self, db):
-        peak = db.estimate_cost_usd(cache_hit=1000, cache_miss=1000, output=1000,
-                                    utc_hour=2, utc_weekday=1)
-        off = db.estimate_cost_usd(cache_hit=1000, cache_miss=1000, output=1000,
-                                   utc_hour=20, utc_weekday=1)
-        assert peak == pytest.approx(off * 2)
+class TestCostIsGone:
+    """成本估算整条链路已删：单价只对 DeepSeek 有效，换 provider 就是假数字。
 
-    def test_weekends_are_always_off_peak(self, db):
-        sat = db.estimate_cost_usd(cache_hit=0, cache_miss=1000, output=1000,
-                                   utc_hour=2, utc_weekday=5)
-        off = db.estimate_cost_usd(cache_hit=0, cache_miss=1000, output=1000,
-                                   utc_hour=20, utc_weekday=2)
-        assert sat == pytest.approx(off)
+    token 数和延迟照旧记录——将来真要算钱，从这些数就算得出来，不需要当时就
+    把成本算好存下来。
+    """
 
-    def test_known_price_point(self, db):
-        """1M cache-miss input at off-peak = $0.15 (half of the $0.30 peak rate)."""
-        cost = db.estimate_cost_usd(cache_hit=0, cache_miss=1_000_000, output=0,
-                                    utc_hour=23, utc_weekday=2)
-        assert cost == pytest.approx(0.15)
+    def test_estimate_cost_usd_is_gone(self, db):
+        assert not hasattr(db, "estimate_cost_usd")
+        assert not hasattr(DatabaseManager, "_is_peak")
+        assert not hasattr(DatabaseManager, "_PEAK_HOURS")
 
-    def test_garbage_hours_do_not_crash(self, db):
-        assert db.estimate_cost_usd(cache_hit=1, cache_miss=1, output=1,
-                                    utc_hour=None, utc_weekday=None) > 0
+    def test_metrics_carry_no_cost_fields(self, db):
+        m = db.get_ai_metrics(24)
+        assert "cost_usd" not in m["totals"]
+        db.record_ai_call({"source": "chat", "kind": "chat", "model": "m",
+                           "provider": "deepseek", "group_id": "g1",
+                           "prompt_tokens": 100, "completion_tokens": 20,
+                           "reasoning_tokens": 0, "cache_hit_tokens": 0,
+                           "cache_miss_tokens": 100, "latency_ms": 10,
+                           "success": 1, "error": ""})
+        m = db.get_ai_metrics(24)
+        assert "cost_usd" not in m["totals"]
+        assert all("cost_usd" not in b for b in m["by_source"])
+        # token 数保留：这是将来重新报价的唯一依据
+        assert m["totals"]["tokens"] == 120
 
 
 class TestAiMetricsQuery:
@@ -122,7 +128,7 @@ class TestAiMetricsQuery:
         entry = dict(source="chat", kind="chat", model="deepseek-flash",
                      group_id="g1", prompt_tokens=100, completion_tokens=20,
                      reasoning_tokens=10, cache_hit_tokens=50, cache_miss_tokens=50,
-                     latency_ms=500, success=1, error="", utc_hour=20, utc_weekday=2)
+                     latency_ms=500, success=1, error="")
         entry.update(over)
         db.record_ai_call(entry)
 

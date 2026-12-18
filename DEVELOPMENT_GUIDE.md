@@ -736,14 +736,15 @@ CI 在 `.github/workflows/ci.yml`：跑 pytest + `compileall`。
 不依赖 `database_manager`，脚本里单独用也不会因为没数据库而挂。
 **没配 sink 时 `record()` 直接返回**，且所有异常都被吞掉——埋点绝不能影响回复。
 
-**成本怎么算的**：官方按峰谷计价，高峰是 UTC 周一至周五的 `01:00-04:00` 和
-`06:00-10:00`，低谷减半。所以记录时就把 `utc_hour` / `utc_weekday` 存下来，
-避免查询时再算时区。单价来自 `Config.AI_PRICE_*`（默认对应当前官方价，
-调价改 `.env` 即可，不用动代码）。
+**不算钱，只记量**：面板记次数 / token / 延迟 / 成败。成本估算整条下线了——
+单价只对 DeepSeek 一家有效，切到别的 provider 就是假数字。`token` 数留着，
+将来真要报价，从存量数据算得出来，不需要当时就算好存下来。
+`ai_calls` 里的 `utc_hour` / `utc_weekday` 两列还在（不 DROP、不迁移），但已不再
+写入也不再读取。
 
 **几个容易踩的点**：
 
-- `timestamp` 存的是本地时间，**成本判定必须用存下来的 UTC 字段**，不能拿本地时间推。
+- `timestamp` 存的是本地时间；任何按时间聚合的地方都用 `localtime` 比较。
 - 使用量里 `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens` 才是计费口径；
   旧版只有 `prompt_tokens_details.cached_tokens`，`extract_usage` 两种都兼容。
 - **失败调用不计入延迟分位数**（否则超时会污染 P95），但计入失败数与错误列表。
