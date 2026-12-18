@@ -264,3 +264,27 @@ def test_provider_switches_over_after_late_sdk_install(monkeypatch):
 
     assert ag.provider_label() == "deepseek"
     assert ag.provider_label() == "antigravity"
+
+
+# ── F1 的接线：模型真正拿到的 schema 有没有被筛过 ──────────
+# 只测 filter_tools() 本身证明不了闸门在岗：把 main._enabled_tools() 里那行
+# filter_tools(...) 拆掉，功能测试全绿，等于闸门失效也没人知道。
+
+def test_enabled_tools_drops_balance_when_backend_cannot_serve_it(monkeypatch):
+    import main
+
+    monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
+    _fake_available(monkeypatch, True)
+
+    names = [t["function"]["name"] for t in main._enabled_tools()]
+    assert "check_balance" not in names
+
+
+def test_enabled_tools_keeps_balance_on_the_default_backend(monkeypatch):
+    import main
+
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    _fake_available(monkeypatch, False)
+
+    names = [t["function"]["name"] for t in main._enabled_tools()]
+    assert "check_balance" in names
