@@ -79,9 +79,57 @@ def test_no_numeric_math_on_model_fields():
     assert not offenders, f"model/provider 被当成数字用了：{offenders}"
 
 
-def test_model_tag_style_is_subtle():
+# ── 对比度：标签再淡也要能看清 ──────────────────────────
+
+def _theme_block(css: str, selector: str) -> str:
+    start = css.index(selector)
+    return css[start: css.index("}", start)]
+
+
+def _var(block: str, name: str) -> str:
+    match = re.search(rf"--{name}:\s*(#[0-9a-fA-F]{{6}})", block)
+    assert match, f"缺 --{name}"
+    return match.group(1)
+
+
+def _relative_luminance(hex_color: str) -> float:
+    raw = hex_color.lstrip("#")
+    channels = [int(raw[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+
+    def linear(c: float) -> float:
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (linear(c) for c in channels)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _contrast(fg: str, bg: str) -> float:
+    a, b = _relative_luminance(fg), _relative_luminance(bg)
+    high, low = max(a, b), min(a, b)
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_model_tag_uses_dedicated_theme_variable():
     css = APP_CSS.read_text(encoding="utf-8")
-    assert ".tag.mdl" in css, "缺少模型标签样式"
     rule = css[css.index(".tag.mdl"):]
     rule = rule[: rule.index("}")]
-    assert "var(--card-2)" in rule and "var(--muted)" in rule, "模型标签应比角色标签更淡"
+    assert "var(--tag-mdl-ink)" in rule, "标签颜色必须走专用变量，才能按主题分别保证对比度"
+    assert "var(--card-2)" in rule
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [":root", 'body[data-theme="dark"]'],
+)
+def test_model_tag_contrast_meets_wcag_aa(selector):
+    """`.tag.mdl` 是 11px 小字，WCAG AA 要求 ≥4.5:1。
+
+    浅色主题最初直接用 `--muted` 只有 4.09:1，据此单独调了 `--tag-mdl-ink`；
+    这条断言把这个决定钉住，以后谁再改主题色都要过闸。
+    """
+    css = APP_CSS.read_text(encoding="utf-8")
+    block = _theme_block(css, selector)
+    ink = _var(block, "tag-mdl-ink")
+    card2 = _var(block, "card-2")
+    ratio = _contrast(ink, card2)
+    assert ratio >= 4.5, f"{selector} 的模型标签对比度只有 {ratio:.2f}:1（要求 ≥4.5）"

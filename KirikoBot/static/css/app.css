@@ -21,6 +21,7 @@
   --text: #1d1726;
   --text-2: #4d4459;
   --muted: #7f768c;
+  --tag-mdl-ink: #6b6279;    /* 模型标签：在 --card-2 上 5.46:1，小字也过 WCAG AA */
   --tint: #fdeef3;
 
   --accent: #f2688c;
@@ -65,6 +66,7 @@ body[data-theme="dark"] {
   --text: #efe9f6;
   --text-2: #c6bcd6;
   --muted: #948aa6;
+  --tag-mdl-ink: #948aa6;    /* 模型标签：在 --card-2 上 5.14:1 */
   --tint: #2a1d2e;
 
   --accent: #ff9db4;
@@ -651,8 +653,8 @@ tbody tr:hover td { background: var(--card-2); }
 .tag.u { color: var(--blue); background: var(--blue-soft); }
 .tag.a { color: var(--accent-deep); background: var(--accent-soft); }
 .tag.t { color: var(--purple); background: var(--purple-soft); }
-/* 模型名：调试用，比角色标签更淡，不抢主信息 */
-.tag.mdl { color: var(--muted); background: var(--card-2); font-weight: 600; }
+/* 模型名：调试用，比角色标签更淡，不抢主信息；两套主题各自保证小字对比度 ≥4.5:1 */
+.tag.mdl { color: var(--tag-mdl-ink); background: var(--card-2); font-weight: 600; }
 .tag.ok { color: var(--green); background: var(--green-soft); }
 .tag.warn { color: var(--yellow); background: var(--yellow-soft); }
 .tag.err { color: var(--red); background: var(--red-soft); }
