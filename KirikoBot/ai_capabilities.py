@@ -6,8 +6,10 @@
 `thinking` 字段，否则严格一点的实现直接 400）。
 
 `supports_thinking_toggle` 指的是 DeepSeek 私有的 `thinking: {"type": ...}`。
-不能简单删掉：quick_chat 的注释里记着，漏传这个字段时服务端会默认成
-`high` effort，vision / judge 这些本该关思考的调用会静默变贵。
+它和 `supports_reasoning_effort` 是两件事：后者只是档位（low / high / max），
+关不掉思考。vision / judge / profile / summary 这些后台调用本来就该不思考，
+靠的就是这个开关；后端没有它时客户端只能不下发思考参数，落到服务端自己的
+默认档——所以能力位必须如实声明，不能让业务层猜。
 """
 from __future__ import annotations
 
@@ -68,15 +70,22 @@ def for_provider(name: str) -> Capabilities:
 def current() -> Capabilities:
     """当前真正在跑的后端。
 
-    开关是 antigravity 但 SDK/key 缺失时 `available()` 为 False、请求实际发往
-    deepseek，能力也必须跟着算 deepseek，否则业务层会按 antigravity 的声明
-    去降级（白丢 reasoning_content / 余额按钮）。
+    开关是 antigravity 但 SDK/key 缺失时 `available()` 为 False，请求实际走
+    OpenAI 兼容 HTTP（deepseek 那套配置），能力**必须按实际那条路算**。
+    按开关名算会出事：DeepSeek 漏传 `thinking` 会默认成 high effort（贵），
+    不回传 reasoning_content 在思考开启时会 400。
     """
-    if antigravity_provider.available():
-        return ANTIGRAVITY
-    return for_provider(Config.AI_PROVIDER)
+    # 唯一真源：provider_label() 已经把「开关开没开、SDK/key 在不在」解析成
+    # 实际落点；能力层再自己判断一遍，两份判断迟早分叉（Aya ① 就是这么漏的）。
+    return for_provider(antigravity_provider.provider_label())
 
 
 def startup_line() -> str:
-    """启动时打一行：谁在跑、为什么，日志里能直接看出有没有静默回落。"""
-    return f"AI provider: {current().name}（{antigravity_provider.active_reason()}）"
+    """启动时打一行：**实际在跑的那个**是谁、为什么，日志里能看出有没有静默回落。"""
+    if antigravity_provider.provider_label() == "antigravity":
+        return f"AI provider: antigravity（model={Config.ANTIGRAVITY_MODEL}）"
+    reason = antigravity_provider.unavailable_reason()
+    # 默认走 deepseek 是正常状态，别把「没开开关」写成「回落原因」。
+    if reason and antigravity_provider.enabled():
+        return f"AI provider: deepseek（回落原因：{reason}）"
+    return "AI provider: deepseek"
