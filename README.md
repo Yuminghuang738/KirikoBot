@@ -258,9 +258,13 @@ scripts/rollback.sh --latest
 - 部署后验收 `healthz`、容器状态、日志无 traceback；失败直接打印回滚命令
 - 服务器是 2 核 1.6G：**不在上面跑构建和测试**
 
-### 出站代理（只有 Google 走）
+### 出站代理（代理由调用层显式启用）
 
-服务器上有一个 mihomo 代理容器，作为 compose 里的 `proxy` 服务运行，**只在 compose 内部网络可达、不对外开放任何端口**。`my-robot` 通过 `HTTPS_PROXY`/`HTTP_PROXY` 指向它，`NO_PROXY` 里明确列了 DeepSeek、QQ 侧、网易云和内部服务——**只有 Google 系（Gemini / Antigravity）走代理**，其余直连，否则会多一跳延迟，QQ 侧还可能因为代理出口在境外被判异地。
+服务器上有一个 mihomo 代理容器，作为 compose 里的 `proxy` 服务运行，**只在 compose 内部网络可达、不对外开放任何端口**。
+
+**`my-robot` 不设全局代理环境变量**：机器人访问的是运行时才知道的 URL（群里的图片可能来自任何 CDN），静态 `NO_PROXY` 白名单原理上追不上，写不全就会把 QQ 图片、网易云之类一起绕进代理，多一跳延迟，还可能因为代理出口在境外被判异地。因此代理是**由调用层显式启用**的：只有访问 Google API（Gemini / Antigravity）的请求在代码里传 `proxies=` 指向 `http://proxy:7890`，**其余全部直连**。
+
+> 也就是说：重建容器不会自动让任何流量走代理。改代码让某条链路走代理时，必须显式传 `proxies=`，不要靠环境变量。
 
 - 配置与节点信息在服务器 `/root/kirikobot/proxy/`，**不进仓库**，compose 里只写宿主机路径 `./proxy`
 - 换机器时这一层要单独准备，它不随 `scripts/deploy.sh` 同步（脚本只同步代码白名单）
