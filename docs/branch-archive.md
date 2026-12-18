@@ -8,7 +8,15 @@
 2. 孤儿 commit 已用 `refs/archive/orphan/<sha>` 永久钉住（145 个），`git gc --prune=now` 不会清掉。
 3. 完整对象备份：服务器 `/root/kirikobot-archive/kirikobot-orphans-2026-12-18.bundle`（145 refs，195M，sha256 `148b2491dea530fbc7a2f0f29c80df4c…`）。
    恢复方式：`git fetch <bundle> 'refs/archive/orphan/*:refs/archive/orphan/*'`（需在本仓库内，因为 bundle 排除了 main 已有对象）。
-4. 判定分支内容是否已在 main 的方法：squash 合并会让 `git branch --merged` 误报，用 `git cherry main <branch>`，无 `+` 行即内容已在 main。
+4. 判定分支内容是否已在 main 的方法：`git branch --merged` 和 `git cherry` 在 **squash 合并**下都会误报（squash 把 N 个 commit 压成 1 个，逐 commit 的 patch-id 对不上，`git cherry` 会全打 `+`）。可靠判据是**逐文件比内容**：
+   ```bash
+   base=$(git merge-base origin/main <branch>)
+   for f in $(git diff --name-only $base <branch>); do
+     [ "$(git rev-parse origin/main:$f)" = "$(git rev-parse <branch>:$f)" ] \
+       && echo "SAME $f" || echo "DIFF $f"
+   done
+   ```
+   全 SAME = 内容已在 main，可删。有 DIFF 就得看是「main 更新」还是「分支真有增量」。
 
 ## 一、已删除的分支（94 条）
 
@@ -261,12 +269,39 @@
 
 ## 三、保留下来的分支
 
-| 分支 | 用途 |
-|---|---|
-| `main` | 唯一发布分支 |
-| `fix/antigravity-hardening` | PR #95 纯加固（活动） |
-| `feat/antigravity-provider` | #94 已合并；worktree `.worktrees/antigravity` 还占用，收工后删 |
-| `feat/dashboard-api-contract` | worktree `.worktrees/yui-frontend` 占用，收工后删 |
-| `feat/dashboard-dsh-removal` | Yui 的 DSH 移除前端半边，等后端移除 PR 同窗口 |
+| 分支 | 状态（2026-12-18 23:50 核对） | 处置 |
+|---|---|---|
+| `main` | `0efc681` 唯一发布分支 | — |
+| `fix/antigravity-hardening` | #95 已合并（`c702245`），4 个文件与 main 逐字节相同 | tag `archive/fix-antigravity-hardening` → 删 |
+| `feat/dashboard-api-contract` | #96 已合并（`0efc681`），3 个文件与 main 相同 | tag `archive/feat-dashboard-api-contract` → 删 |
+| `feat/antigravity-provider` | #94 已合并；仅 `ai_server.py`/`antigravity_provider.py`/同名单测与 main 不同，差异全是 #95 加固**后来加的**（main 更新） | tag `archive/feat-antigravity-provider` → 删 |
+| `feat/dashboard-dsh-removal` | 未合并，worktree `.worktrees/yui-dsh` 占用，等 DSH 后端移除 PR 同窗口 | 保留 |
+| `docs/branch-archive` | 本文档所在分支，文档尚未进 main | 提 PR 合入后删 |
+| `feat/ai-capability-layer`、`feat/ai-provider-standardize` | 2026-12-18 新出现的活动分支（各自只领先 main 1 个 commit） | 保留，等 PR |
 
 归档 tag：`archive/affection-events-and-profile-v2`、`archive/release-v1.6.0`、`archive/eval-hint-variant`、`archive/eval-ab-baseline-and-lock`（后两个此前已有）。
+
+## 四、orphan refs 命名去重（2026-12-18）
+
+此前 `refs/archive/orphan/*` 同时存在两套命名：`<12位>` 和 `<完整40位>`，共 290 条，指向同一批 145 个 commit。已统一成 12 位。
+
+| 项 | 结果 |
+|---|---|
+| 去重前 | 290 条（145 × 12位 + 145 × 40位） |
+| 去重前校验 | 145 对逐条比对 objectname，`matched_same_sha=145 mismatch=0 no_short=0` |
+| 去重操作 | `git update-ref -d` 删除 40 位那一套，保留 12 位 |
+| 去重后 | 145 条，全是 12 位 |
+| 映射备份 | `.git/sora/archive-refs-before-dedupe-20261218.txt`（290 行，refname + sha） |
+| 损失检查 | fsck 不可达对象前后一致：1212 blob + 4 tree，**0 commit** |
+
+`git fsck --unreachable` 不是 0 ——它是 1216 个对象，但**没有一个 commit**：全部是删掉的贴纸 blob 和内层 tree。判定标准只看「unreachable commit == 0」，不要看总行数。
+
+## 五、gc 政策（硬规矩，合并前必读）
+
+1. **删分支的唯一姿势**：`git tag archive/<分支名> <sha>` → 确认 tag 指向正确 → `git branch -D <分支名>`。禁止裸 `-D`。
+2. **禁止 `git gc --prune=now` 与 `git gc --aggressive`**。日常只允许 `git gc --auto`；手动整理用 `git gc --prune=2.weeks.ago`。
+   理由：now 会一次性清掉当前 1212 个不可达 blob；其中一部分是尚未归档的历史残留，先留缓冲。
+3. **删分支前跑一遍体检**：`git fsck --unreachable | grep 'unreachable commit'` 必须是空输出。有输出就先 tag 钉住再动。
+4. **判「内容是否已在 main」用 `git cherry main <branch>`**，不要用 `git branch --merged`（squash 合并会误报）。
+5. **不动贴纸历史**：`.git` 现 994MB，最大对象是 `stickers/sticker_*.png`（单个 5–8MB）。重写历史（`git filter-repo`）会改掉所有 commit hash，属于破坏性操作，必须先全量 bundle 备份 + 用户明确点头，单独开窗口做。**平时不碰。**
+6. **bundle 兜底**：`/root/kirikobot-archive/kirikobot-orphans-2026-12-18.bundle`（195M，145 refs）是这批对象的离仓副本；仓库重建后再被清理时从这里取回。
