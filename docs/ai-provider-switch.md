@@ -1,0 +1,109 @@
+# AI 后端切换手册
+
+调用层支持两类后端，靠 `AI_PROVIDER` 一个开关切换，默认 `deepseek`：
+
+| 后端 | 传输 | 说明 |
+|---|---|---|
+| `deepseek` | OpenAI 兼容 HTTP（`requests`） | 默认，线上现在跑的就是它 |
+| `antigravity` | Google Antigravity SDK（进程内 harness 子进程） | 可选，SDK 装进容器才可用 |
+
+`antigravity` **不是硬依赖**：SDK 只写在 `requirements-optional.txt`，不进生产镜像；
+装不上、没 key、harness 被停用，三种情况都会回落到 `deepseek`，业务不中断。
+
+---
+
+## 1. 为什么是可选依赖
+
+SDK 会拉起一个 `localharness` 子进程，实测常驻 RSS 126–163MB，而服务器
+available 只有约 700MB。默认不装、不启动，就不会在没人用的时候占内存；
+要切的时候单独安装，回滚只是一行环境变量。
+
+## 2. 安装（在容器里，不重建镜像）
+
+```bash
+docker exec kirikobot pip install google-antigravity==0.1.24
+docker exec kirikobot python -c "import google.antigravity; print('sdk ok')"
+```
+
+版本必须写死。SDK 还在演进，`type` 字段一变，`ToolWithSchema` / `CapabilitiesConfig`
+的行为就会跟着变，所以切之前先跑冒烟：
+
+```bash
+cd /root/kirikobot/KirikoBot
+python3 -m pytest tests/test_antigravity_sdk_smoke.py -q
+```
+
+## 3. 环境变量
+
+改 `/root/kirikobot/.env`，改完 `docker compose restart my-robot`。
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| `AI_PROVIDER` | `deepseek` | 切后端的总开关，填 `antigravity` 才走 SDK |
+| `GEMINI_API_KEY` | 空 | **必需**。SDK 只认 AI Studio 的 Gemini API key，**不读** Antigravity IDE 的登录态 |
+| `ANTIGRAVITY_MODEL` | `gemini-4-hydrogen` | SDK 侧的模型名 |
+| `ANTIGRAVITY_THINKING` | `medium` | `minimal/low/medium/high/xhigh` |
+| `ANTIGRAVITY_TIMEOUT` | `150` | 单轮墙钟上限（秒，含所有工具轮次） |
+| `ANTIGRAVITY_MAX_MODEL_CALLS` | `12` | 单轮模型调用次数上限 |
+| `ANTIGRAVITY_MAX_TOOL_CALLS` | `8` | 单轮工具调用次数上限 |
+| `QUICK_CHAT_HOURLY_LIMIT` | `120` | 后台调用（判定/画像）每小时上限，防额度被一次烧光 |
+| `ANTIGRAVITY_LOCK_WAIT` | `30` | 等 harness 锁的最长秒数，超时按「正忙」降级 |
+
+走 OpenAI 兼容路径（目前就是 `deepseek`）时业务层只读这三个名字，旧的
+`DEEPSEEK_*` 仍然有效，二者是回落关系，不用同时配：
+
+| 新名字 | 回落 | 说明 |
+|---|---|---|
+| `AI_BASE_URL` | `DEEPSEEK_API` | 完整的 chat completions 地址 |
+| `AI_API_KEY` | `DEEPSEEK_TOKEN` | 密钥 |
+| `AI_MODEL` | `DEEPSEEK_MODEL` | 模型名 |
+| `AI_REASONING_EFFORT` | `DEEPSEEK_REASONING_EFFORT` | 思考档位 |
+
+## 4. 怎么确认「真的切过去了」
+
+只看服务没报错是不够的——11-24 那次 DNS 断了 7 小时，机器表面一直正常，只是不说话。
+按下面三步核：
+
+1. **启动日志有一行后端声明**，重启后立刻看：
+
+   ```bash
+   docker logs kirikobot --since 2m | grep "AI provider"
+   # 期望：AI provider: antigravity（AI_PROVIDER=antigravity，model=gemini-4-hydrogen）
+   ```
+
+2. **一条真实消息能回**：在 QQ 里 @ 一次，回复正常且延迟可接受（首轮要等
+   harness 起进程，通常多几秒）。
+
+3. **调用记录带上了 provider**：
+
+   ```bash
+   docker exec kirikobot sqlite3 /app/robot.db \
+     "SELECT provider, model, COUNT(*) FROM ai_calls
+      WHERE created_at > datetime('now','-10 minutes') GROUP BY 1,2;"
+   ```
+
+   期望能看到 `antigravity` 行；如果全是 `deepseek` 或空，说明还在回落。
+
+## 5. 回落时的表现
+
+开关开着却没用上 SDK 时，日志会打一条 warning（同一原因只打一次，恢复后重新计数）：
+
+| 原因 | 日志 |
+|---|---|
+| 没装 SDK | `antigravity 未启用，已回落到 deepseek：未安装 google-antigravity（可选依赖，pip install 后重启即可）` |
+| 没有 key | `antigravity 未启用，已回落到 deepseek：GEMINI_API_KEY 为空` |
+| harness 停用 | `antigravity 未启用，已回落到 deepseek：harness 已被判定卡死并停用，重启服务可恢复` |
+
+状态恢复时会打一条 `antigravity 恢复可用，切回 AI_PROVIDER=antigravity 路径`。
+
+## 6. 回滚
+
+改一行、重启：
+
+```bash
+sed -i 's/^AI_PROVIDER=.*/AI_PROVIDER=deepseek/' /root/kirikobot/.env
+docker compose restart my-robot
+docker logs kirikobot --since 1m | grep "AI provider"   # 期望: AI provider: deepseek
+```
+
+SDK 不用卸载，留着不影响 `deepseek` 路径（`available()` 为 False 就不会导入它）。
