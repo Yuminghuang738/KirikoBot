@@ -366,11 +366,16 @@ def test_openai_tier_is_declared():
     assert caps.supports_reasoning_passthrough is False
 
 
-def test_openai_tier_never_sends_a_reasoning_off_value():
-    """不认 `"none"` 的网关什么都不发——发错值只会静默按默认档跑。"""
+def test_openai_tier_sends_the_measured_reasoning_off_value():
+    """通用档发**实测过**的关值 `none`，不是什么都不发。
+
+    这条原来断言「不发任何字段」，线上证明那是错的：网关的思考会吃光
+    `max_tokens`，200 + 空 content + success=1，摘要静默丢内容。
+    已在本项目网关实测 `none` → 2.21s / reasoning_tokens=0；第三方严格实现未验证。
+    """
     caps = ai_capabilities.for_provider("openai")
-    assert caps.reasoning_off_value is None
-    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
+    assert caps.reasoning_off_value == "none"
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {"reasoning_effort": "none"}
 
 
 def test_openai_tier_still_sends_an_effort_when_thinking_is_wanted(monkeypatch):
@@ -393,9 +398,9 @@ def test_switching_to_openai_selects_the_generic_tier(monkeypatch):
     assert caps.name == "openai"
     assert ai_capabilities.active_provider_name() == "openai"
     assert caps.supports_balance is False
-    # 关思考只能靠「不下发」：别家不认 DeepSeek 的 "none"
-    assert caps.reasoning_off_value is None
-    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
+    # 关思考发实测过的 "none"（见 test_openai_tier_sends_the_measured_reasoning_off_value）
+    assert caps.reasoning_off_value == "none"
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {"reasoning_effort": "none"}
 
 
 def test_switching_back_to_deepseek_still_uses_the_deepseek_tier(monkeypatch):
@@ -487,7 +492,8 @@ def test_base_url_pointing_elsewhere_degrades_deepseek_capabilities(monkeypatch)
     assert caps.name == "openai"
     assert caps.supports_balance is False
     assert ai_capabilities.tool_allowed("check_balance") is False
-    assert ai_capabilities.reasoning_param(False) == {}
+    # 退到通用档后仍然要**真的关掉思考**，否则后台调用会白烧思考 token
+    assert ai_capabilities.reasoning_param(False) == {"reasoning_effort": "none"}
 
 
 def test_default_deepseek_endpoint_keeps_deepseek_capabilities(monkeypatch):
@@ -592,10 +598,22 @@ def test_background_caps_follow_the_base_url_not_the_switch(monkeypatch):
     assert caps is ai_capabilities.OPENAI_COMPAT
     assert caps.supports_reasoning_passthrough is False
     assert caps.supports_balance is False
-    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {"reasoning_effort": "none"}
 
     monkeypatch.setattr(
         Config, "AI_BASE_URL",
         "https://api.deepseek.com/chat/completions",
     )
     assert ai_capabilities.background_caps() is ai_capabilities.DEEPSEEK
+
+
+def test_openai_compat_really_turns_thinking_off():
+    """通用兼容档必须有一个**实测过的**关闭值。
+
+    给 `None`（什么都不发）不是保守，是把控制权交给对面默认档：线上网关的思考
+    会吃掉 `max_tokens` 预算，200 返回空 content，摘要就这样静默丢了两轮。
+    """
+    assert ai_capabilities.OPENAI_COMPAT.reasoning_off_value == "none"
+    assert ai_capabilities.reasoning_param(
+        False, caps=ai_capabilities.OPENAI_COMPAT,
+    ) == {"reasoning_effort": "none"}

@@ -58,7 +58,12 @@ OPENAI_COMPAT = Capabilities(
     supports_tools=True,
     supports_balance=False,
     supports_reasoning_passthrough=False,
-    reasoning_off_value=None,
+    # 已在本项目的国内网关（gpt 兼容档）实测：`reasoning_effort: "none"` → 200 /
+    # 2.21s / reasoning_tokens=0 / 17 completion token；什么都不发是 3.26s /
+    # reasoning 57。**第三方严格实现未验证**——给 None 的代价更明确：思考会吃掉
+    # `max_tokens` 预算，200 + 空 content + success=1，静默丢内容（摘要就这样丢了两轮）。
+    # 换句话说"不发"不是保守，是把控制权交给对面默认档；发一个实测过的关值才是。
+    reasoning_off_value="none",
     supports_reasoning_effort=True,
 )
 

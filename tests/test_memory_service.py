@@ -525,3 +525,41 @@ def test_key_info_line_survives_truncation(monkeypatch):
     assert "SlicesIndex" in summary
     # 关键信息行在末尾且完整（以句号收尾），没有被截断切掉
     assert summary.endswith("。")
+
+
+# ── 重试单独记账：一次摘要事件不能被算成两次摘要 ────────────────────
+
+def test_empty_retry_is_recorded_under_summary_retry(monkeypatch):
+    """空响应重试记 `summary_retry`，别让 ai_calls 里出现「两次摘要」。"""
+    replies = iter(["", json.dumps({"summary": "第二次成功。", "facts": []})])
+    sources: list[str] = []
+
+    def fake(*a, **k):
+        sources.append(k.get("source"))
+        return next(replies)
+
+    monkeypatch.setattr(memory_service, "quick_chat", fake)
+
+    summary, _ = memory_service.generate_summary("用户：普通聊天")
+    assert summary == "第二次成功。"
+    assert sources == ["summary", "summary_retry"]
+
+
+def test_keyword_retry_is_recorded_under_summary_retry(monkeypatch):
+    """缺关键词重试同样记 `summary_retry`。"""
+    replies = iter([
+        json.dumps({"summary": "聊了会天。", "facts": []}),
+        json.dumps({"summary": "答应周末一起去看电影。", "facts": []}),
+    ])
+    sources: list[str] = []
+
+    def fake(*a, **k):
+        sources.append(k.get("source"))
+        return next(replies)
+
+    monkeypatch.setattr(memory_service, "quick_chat", fake)
+
+    # 源文里有「答应」（约定/承诺），第一版摘要整类丢掉 → 触发关键词重试
+    memory_service.generate_summary("用户：答应周末一起去看电影")
+    assert sources[0] == "summary"
+    assert set(sources[1:]) == {"summary_retry"}
