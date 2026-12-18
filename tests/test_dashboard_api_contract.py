@@ -479,6 +479,16 @@ def test_response_fields_match_contract(endpoint, contract, api_client):
                     f"{item['id']} 字段 {key} 类型不符："
                     f"期望 {spec}，实际 {type(value).__name__}"
                 )
+        # optional 字段：存在就校验类型，不存在不算漂移（正在上线/下线的字段）
+        for key, spec in item.get("optional", {}).items():
+            value = _lookup(data, key)
+            if value is _MISSING or value is _EMPTY:
+                continue
+            if not _type_ok(value, spec):
+                failures.append(
+                    f"{item['id']} 可选字段 {key} 类型不符："
+                    f"期望 {spec}，实际 {type(value).__name__}"
+                )
     assert not failures, "契约字段与真实响应不一致（页面会白屏/显示错值）：\n" + "\n".join(failures)
 
 
@@ -512,3 +522,32 @@ def test_error_responses_match_contract(contract, api_client):
                     f"期望 {spec}，实际 {type(value).__name__}"
                 )
     assert not failures, "失败态与契约不一致：\n" + "\n".join(failures)
+
+
+# ── 闸门 5：前端容错（字段下线时不白屏） ────────────────
+
+def test_cost_field_is_optional_and_render_guarded(contract):
+    """`cost_usd` 正在下线，两边都要能站着。
+
+    - 契约里必须是 ``optional``：后端删字段时这一条不再算漂移。
+    - ``app.js`` 里不许再出现 ``cost_usd.toFixed``：字段一旦没了就是
+      ``undefined.toFixed``，整页白屏。前端只通过 ``costValue()`` 取值，
+      拿不到有限数值就整列/整卡不渲染。
+    """
+    metrics = next(
+        item for item in contract["endpoints"] if item["id"] == "ai_metrics"
+    )
+    optional = metrics.get("optional", {})
+    required = metrics.get("required", {})
+    for key in ("totals.cost_usd", "by_source[].cost_usd"):
+        assert key not in required, f"{key} 已在下线，不能再算 required"
+        assert key in optional, f"{key} 应登记为 optional（存在校验、缺失不报错）"
+
+    src = APP_JS.read_text(encoding="utf-8")
+    assert "cost_usd.toFixed" not in src, (
+        "app.js 直接对 cost_usd 调 toFixed：后端删掉字段后面板会 undefined.toFixed 白屏"
+    )
+    assert "function costValue(" in src, "缺少 costValue() 容错取值器"
+    load_ai = src[src.index("async function loadAiUsage("):]
+    assert "costValue(t.cost_usd)" in load_ai, "totals 成本卡片没有走容错取值"
+    assert "costValue(b.cost_usd)" in load_ai, "by_source 成本列没有走容错取值"

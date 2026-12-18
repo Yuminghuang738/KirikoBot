@@ -28,7 +28,7 @@ const PAGE_META={
   groups:['群管理','已接入的群'],
   activity:['群活跃','单日发言统计与时段分布'],
   history:['聊天回看','按天回看群聊完整记录'],
-  ai:['AI 用量','调用量、延迟、token 与成本'],
+  ai:['AI 用量','调用量、延迟与 token 消耗'],
   push:['群推送','按群订阅定时推送'],
   settings:['群设置','按群 / 用户精细开关功能'],
   dsh:['超级大脑','DeepSeek Harness 智能体与重度任务控制台'],
@@ -1616,10 +1616,16 @@ const AI_SOURCE_LABEL={
   quick:'其它后台',
 };
 
+// 成本字段（cost_usd）正在下线：后端可能返回数值、null，也可能干脆不返回这个键。
+// 只有拿到有限数值才渲染，其余一律隐藏整列/整卡——不显示 0，也不显示 $NaN。
+function costValue(v){
+  return (typeof v==='number'&&Number.isFinite(v))?v:null;
+}
+
 function aiUsageHTML(){
   return `<div class="page-head">
     <div><div class="ph-title">AI <span class="em">用量</span></div>
-      <div class="ph-sub">调用量、延迟、token 消耗与成本估算 · 成本按官方峰谷价计算</div></div>
+      <div class="ph-sub">调用量、延迟与 token 消耗</div></div>
     <div class="ph-right">
       <select id="aiHours" onchange="loadAiUsage()">
         <option value="24" selected>最近 24 小时</option>
@@ -1655,14 +1661,20 @@ async function loadAiUsage(){
   const hours24=d.hourly.map(h=>`<div class="hc" title="${h.hour}:00 — ${h.calls} 次 / ${h.tokens} token">
     <i style="height:${Math.round((h.calls/maxHour)*100)}%"></i><span>${h.hour}</span></div>`).join('');
 
-  const rows=d.by_source.map(b=>`<tr>
+  // 成本：totals 与 by_source 各自独立判断，字段没了就整块不出现。
+  const tCost=costValue(t.cost_usd);
+  const showCostCol=d.by_source.some(b=>costValue(b.cost_usd)!=null);
+
+  const rows=d.by_source.map(b=>{
+    const cost=costValue(b.cost_usd);
+    return `<tr>
     <td>${esc(AI_SOURCE_LABEL[b.source]||b.source)}</td>
     <td style="font-variant-numeric:tabular-nums">${b.calls}</td>
     <td style="font-variant-numeric:tabular-nums">${b.tokens.toLocaleString()}</td>
-    <td style="font-variant-numeric:tabular-nums">$${b.cost_usd.toFixed(4)}</td>
+    ${showCostCol?`<td style="font-variant-numeric:tabular-nums">${cost==null?'—':'$'+cost.toFixed(4)}</td>`:''}
     <td style="font-variant-numeric:tabular-nums">${b.avg_ms} ms</td>
     <td>${b.failed?`<span class="tag err">${b.failed}</span>`:'<span class="tag ok">0</span>'}</td>
-  </tr>`).join('');
+  </tr>`}).join('');
 
   const cachePct=t.prompt_tokens?Math.round(t.cache_hit_tokens/t.prompt_tokens*100):0;
   const errBlock=d.recent_errors.length?`
@@ -1678,12 +1690,15 @@ async function loadAiUsage(){
       </div></div>
     </div>`:'';
 
+  // 没有成本卡片时三块按 4+4+4 铺满一行；有成本时 3+3+3+3。
+  const firstTile=tCost==null?'b-4':'b-3';
+
   box.innerHTML=`
   <div class="bento">
-    <div class="tile c1 b-3 reveal" style="--i:0"><div class="tico">📞</div><div class="tbody"><div class="num">${t.calls}</div><div class="lbl">调用次数</div></div></div>
-    <div class="tile ${t.success_rate>=99?'c2':'c6'} b-3 reveal" style="--i:1"><div class="tico">✅</div><div class="tbody"><div class="num">${t.success_rate}%</div><div class="lbl">成功率${t.failed?`（失败 ${t.failed}）`:''}</div></div></div>
-    <div class="tile c4 b-3 reveal" style="--i:2"><div class="tico">⚡</div><div class="tbody"><div class="num">${L.p95_ms}<span style="font-size:.8rem;font-weight:600"> ms</span></div><div class="lbl">P95 延迟（均值 ${L.avg_ms}）</div></div></div>
-    <div class="tile c5 b-3 reveal" style="--i:3"><div class="tico">💵</div><div class="tbody"><div class="num">$${t.cost_usd.toFixed(4)}</div><div class="lbl">成本估算</div></div></div>
+    <div class="tile c1 ${firstTile} reveal" style="--i:0"><div class="tico">📞</div><div class="tbody"><div class="num">${t.calls}</div><div class="lbl">调用次数</div></div></div>
+    <div class="tile ${t.success_rate>=99?'c2':'c6'} ${firstTile} reveal" style="--i:1"><div class="tico">✅</div><div class="tbody"><div class="num">${t.success_rate}%</div><div class="lbl">成功率${t.failed?`（失败 ${t.failed}）`:''}</div></div></div>
+    <div class="tile c4 ${firstTile} reveal" style="--i:2"><div class="tico">⚡</div><div class="tbody"><div class="num">${L.p95_ms}<span style="font-size:.8rem;font-weight:600"> ms</span></div><div class="lbl">P95 延迟（均值 ${L.avg_ms}）</div></div></div>
+    ${tCost==null?'':`<div class="tile c5 b-3 reveal" style="--i:3"><div class="tico">💵</div><div class="tbody"><div class="num">$${tCost.toFixed(4)}</div><div class="lbl">成本估算</div></div></div>`}
   </div>
 
   <div class="bento" style="margin-top:16px">
@@ -1701,7 +1716,7 @@ async function loadAiUsage(){
     <div class="panel b-12 reveal" style="--i:9">
       <div class="panel-header"><span class="hicon">📊</span>按来源拆分</div>
       <div class="panel-body tight">
-        <table><thead><tr><th>来源</th><th>调用</th><th>Token</th><th>成本</th><th>平均延迟</th><th>失败</th></tr></thead>
+        <table><thead><tr><th>来源</th><th>调用</th><th>Token</th>${showCostCol?'<th>成本</th>':''}<th>平均延迟</th><th>失败</th></tr></thead>
         <tbody>${rows}</tbody></table>
       </div>
     </div>
