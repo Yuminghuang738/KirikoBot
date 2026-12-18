@@ -196,3 +196,71 @@ def test_filter_tools_keeps_order(monkeypatch):
         [_tool(n) for n in order]
     )]
     assert names == ["a", "b", "c"]
+
+
+# ── SDK 导入失败不再永久缓存：装好依赖不用重启 ─────────────
+
+def _reset_sdk_state(monkeypatch, retry_after: float) -> None:
+    import antigravity_provider as ag
+    monkeypatch.setattr(ag, "_SDK_LOADED", False)
+    monkeypatch.setattr(ag, "_SDK_CACHE", None)
+    monkeypatch.setattr(ag, "_SDK_LAST_TRY", 0.0)
+    monkeypatch.setattr(Config, "ANTIGRAVITY_SDK_RETRY", retry_after)
+
+
+def test_sdk_import_failure_is_retried_without_restart(monkeypatch):
+    """首次导入失败、之后装好 → 不重启也能切过去（原来会缓存一辈子）。"""
+    import antigravity_provider as ag
+    _reset_sdk_state(monkeypatch, retry_after=0.0)
+
+    fake_sdk = {"Agent": object()}
+    calls = {"n": 0}
+
+    def fake_import():
+        calls["n"] += 1
+        return None if calls["n"] == 1 else fake_sdk
+
+    monkeypatch.setattr(ag, "_import_sdk", fake_import)
+
+    assert ag._load_sdk() is None
+    assert ag._load_sdk() is fake_sdk
+    assert calls["n"] == 2
+
+
+def test_sdk_retry_respects_the_ttl(monkeypatch):
+    """TTL 内不重复尝试，别每条消息都去 import 一次。"""
+    import antigravity_provider as ag
+    _reset_sdk_state(monkeypatch, retry_after=60.0)
+
+    calls = {"n": 0}
+
+    def fake_import():
+        calls["n"] += 1
+        return None
+
+    monkeypatch.setattr(ag, "_import_sdk", fake_import)
+
+    assert ag._load_sdk() is None
+    assert ag._load_sdk() is None
+    assert calls["n"] == 1
+
+
+def test_provider_switches_over_after_late_sdk_install(monkeypatch):
+    """端到端：开关开着、key 在、包晚一步装上 → provider_label 自己翻过去。"""
+    import antigravity_provider as ag
+    _reset_sdk_state(monkeypatch, retry_after=0.0)
+    monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
+    monkeypatch.setattr(Config, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(ag, "_WEDGED", False)
+
+    fake_sdk = {"Agent": object()}
+    calls = {"n": 0}
+
+    def fake_import():
+        calls["n"] += 1
+        return None if calls["n"] == 1 else fake_sdk
+
+    monkeypatch.setattr(ag, "_import_sdk", fake_import)
+
+    assert ag.provider_label() == "deepseek"
+    assert ag.provider_label() == "antigravity"
