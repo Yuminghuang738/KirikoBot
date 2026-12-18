@@ -33,6 +33,11 @@ env/
 *.db-wal
 *.sqlite
 *.sqlite3
+# 数据库同步/迁移的临时产物：中间多一段 `.new-` / `.local-before-sync.`，
+# 上面三条通配都匹配不到。`git add -A` 已被禁止，但靠人守规矩不如靠这里兜底
+# ——20MB+ 的库一旦进历史，清它要重写全部 commit。
+*.db.new-*
+*.db.local-before-sync.*
 
 # ====================
 # Music Cache
