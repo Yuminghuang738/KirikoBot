@@ -173,3 +173,34 @@ docker logs kirikobot --since 1m | grep "AI provider"     # 期望: AI provider:
 ```
 
 SDK 不用卸载，留着不影响 `deepseek` 路径（`available()` 为 False 就不会导入它）。
+
+---
+
+## 7. 主对话 = Gemini，后台 = 网关（两条链路）
+
+`AI_PROVIDER` 那套是「主对话走哪个后端」的旧开关；现在主对话的默认形态是
+**Gemini 第一跳 + 网关兜底**，两者是两条独立链路：
+
+| 用途 | 端点 | 代理 | 每轮请求数 |
+|---|---|---|---|
+| 主对话 | `GEMINI_BASE_URL`（`.../v1beta/openai`，OpenAI 兼容） | 走 `AI_PROXY` | **恰好 1 次** |
+| 判官 / 画像 / 记忆 / 摘要 / 视觉 | `AI_BASE_URL`（新网关，直连） | 不走 | 各按原逻辑 |
+| 主对话回落 | `AI_BASE_URL` | 不走 | 失败后 1 次 |
+| 工具后续措辞 | `AI_BASE_URL` | 不走 | 仅当 Gemini 没给 content |
+
+三条不变式（`tests/test_gemini_routing.py` 按 URL 数次数，不看代码路径）：
+
+1. **每轮恰好 1 次 Gemini**。免费档硬限 5 次/分钟，所以第一跳**不用带 `Retry`
+   的 session**，失败也不重试；`AiServer.gemini_calls` 计数器在第二次调用时直接
+   返回 `already_called`。
+2. **不做 agent 式循环**。模型的 `content` 和 `tool_calls` 在同一条响应里：
+   工具执行完直接用那段 `content` 发出去；只有「确实需要额外措辞、而响应里没有
+   `content`」时才回网关补一句，并打 `followup_provider=background`。
+3. **失败静默回落**。429 / 503 / 超时 / 空 `content` 都落到网关重发一次，日志
+   打 `provider_fallback=gemini→background error=<类型>`，用户看不到报错。
+
+**回滚**：把 `GEMINI_API_KEY` 清空并 `restart`（`config.py` 走 `load_dotenv()`，
+不用重建容器）。整条第一跳关闭，行为和接入前完全一致。
+
+**怎么确认真的在跑**：按第 4 节那条 SQL 看 `ai_calls`，应该同时出现
+`gemini` 和网关（`deepseek`）两类行；只有 `deepseek` 说明第一跳在回落。

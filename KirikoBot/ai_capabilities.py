@@ -72,12 +72,41 @@ ANTIGRAVITY = Capabilities(
     supports_reasoning_effort=False,
 )
 
+# 主对话的第一跳：Gemini 的 OpenAI 兼容端点。它**不是** AI_PROVIDER 的又一种
+# 落点，而是另一条链路——主对话走它，判官 / 画像 / 记忆 / 摘要 / 工具后续措辞
+# 仍然打 AI_BASE_URL 那个国内网关。所以它不进 KNOWN：`current()` 回答的是
+# 「后台那条路能做什么」，而主对话的能力要单独问（见下面的 GEMINI 声明）。
+GEMINI = Capabilities(
+    name="gemini",
+    supports_tools=True,
+    # 余额是 DeepSeek 的 `/user/balance`，Gemini 没有；搜索不归 provider 管
+    # （见 TOOL_READINESS），所以这两件事都不在这里声明。
+    supports_balance=False,
+    supports_reasoning_passthrough=False,
+    # Gemini 不认 DeepSeek 的 `thinking` 方言；而且 thinking 与 reasoning_effort
+    # 不能同时发。只发官方 reasoning_effort，也声明它没有可靠的「关」值。
+    reasoning_off_value=None,
+    supports_reasoning_effort=True,
+)
+
 # 默认/未知开关值都按 OpenAI 兼容 HTTP（deepseek）处理，和 ai_server 的回落一致。
 KNOWN: dict[str, Capabilities] = {
     "deepseek": DEEPSEEK,
     "antigravity": ANTIGRAVITY,
     "openai": OPENAI_COMPAT,
 }
+
+
+def gemini_active() -> bool:
+    """主对话这一轮会不会真的打 Gemini：开关 + key 都要有。
+
+    没有 key 时整条第一跳关掉，行为与接入前完全一致——回滚开关就是
+    `AI_PROVIDER=deepseek` 或者清空 `GEMINI_API_KEY`。
+    """
+    provider = str(getattr(Config, "AI_PROVIDER", "") or "").strip().lower()
+    return provider == "gemini" and bool(
+        str(getattr(Config, "GEMINI_API_KEY", "") or "").strip()
+    )
 
 
 def for_provider(name: str) -> Capabilities:
@@ -171,6 +200,11 @@ def reasoning_param(thinking: bool, *, effort: str | None = None,
 
 def startup_line() -> str:
     """启动时打一行：**实际在跑的那个**是谁、为什么，日志里能看出有没有静默回落。"""
+    if gemini_active():
+        return (
+            f"AI provider: gemini（主对话 model={Config.GEMINI_MODEL}；"
+            f"后台 model={Config.AI_MODEL}）"
+        )
     if active_provider_name() == "antigravity":
         return f"AI provider: antigravity（model={Config.ANTIGRAVITY_MODEL}）"
     reason = antigravity_provider.unavailable_reason()

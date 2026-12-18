@@ -13,6 +13,7 @@ from requests.adapters import HTTPAdapter, Retry
 import ai_capabilities
 import ai_metrics
 import antigravity_provider
+import gemini_provider
 from config import Config
 
 logger = logging.getLogger(__name__)
@@ -87,7 +88,9 @@ def quick_chat(
 
     started = time.perf_counter()
     try:
-        resp = requests.post(
+        # 后台任务一律直连网关：ai_proxy.post 关掉 trust_env，环境里残留的
+        # HTTPS_PROXY 不会把它送出境。
+        resp = ai_proxy.post(
             _resolve_chat_url(Config.AI_BASE_URL),
             headers={
                 "Content-Type": "application/json",
@@ -181,6 +184,8 @@ class AiServer:
     @staticmethod
     def _create_session() -> requests.Session:
         session = requests.Session()
+        # 不回落到环境里的 HTTPS_PROXY：出境与否只由 ai_proxy 决定。
+        session.trust_env = False
         retry_strategy = Retry(
             total=Config.MAX_RETRIES,
             backoff_factor=1.0,
@@ -215,6 +220,21 @@ class AiServer:
         if antigravity_provider.available():
             self._antigravity_request()
             return
+
+        # 主对话第一跳：Gemini。**每一轮只发这一次**——免费档 5 次/分钟，多打
+        # 一次就是群聊卡死。工具调用和回复文本在同一条响应里回来，执行完工具就
+        # 直接用那段 content（见 follow_up_request），绝不把工具结果再喂回去。
+        if ai_capabilities.gemini_active():
+            message, error = gemini_provider.request(self)
+            if not error:
+                self._accept_gemini(message)
+                return
+            # 静默回落：换成后台那条链路重发一次，用户不该看到报错，但日志里
+            # 必须留下「这一轮其实是后台答的」——否则线上体感变慢查不出来。
+            logger.warning(
+                "provider_fallback=gemini→background error=%s source=%s group=%s",
+                error, self.source, self.group_id,
+            )
 
         request_dict: dict[str, Any] = {
             "messages": [
@@ -326,6 +346,24 @@ class AiServer:
             logger.exception("Failed to process markdown content")
             self.ai_text = raw_content
 
+    def _accept_gemini(self, message: dict[str, Any]) -> None:
+        """收下 Gemini 的第一条响应。
+
+        `content` 和 `tool_calls` 可以同时存在：那段文本就是这一轮要发给群里的
+        话，工具由 `main.py` 接着执行。这条路径**不再发第二个请求**，所以文案
+        在这里就落到 `ai_text`，`follow_up_request` 看到它非空就直接返回。
+        """
+        self.ai_message = message
+        # Gemini 不回传 reasoning_content，也不接受把它喂回去；留着上一个后端的
+        # 残留只会污染日志和 explain_self。
+        self.reasoning_content = ""
+        raw_content = message.get("content") or ""
+        try:
+            self.ai_text = self._format_for_qq(raw_content)
+        except Exception:
+            logger.exception("Failed to process markdown content")
+            self.ai_text = raw_content
+
     def _antigravity_request(self) -> None:
         """主对话走 SDK：Agent 内部完成工具循环，这里只收最终文本。"""
         started = time.perf_counter()
@@ -369,6 +407,20 @@ class AiServer:
         if antigravity_provider.available():
             # SDK 的 Agent 自己循环到最终答复，不需要第二条 follow-up。
             return
+        if ai_capabilities.gemini_active():
+            # 主对话是 Gemini：响应里已经带了要发的话，就直接用它，**不再发请求**。
+            # 一轮里对 Gemini 只允许一次调用（免费档 5 次/分钟）。
+            if (self.ai_text or "").strip():
+                logger.info(
+                    "followup_provider=gemini(inline) tools=%d",
+                    len(original_tool_calls),
+                )
+                return
+            # 只有工具确实要一句措辞、而 Gemini 那条响应里没有文本时，才由后台
+            # 后端补这一句。混合情况要能在日志里数出来。
+            logger.info(
+                "followup_provider=background tools=%d", len(original_tool_calls)
+            )
         # Capture original message fields before resetting. reasoning_content MUST be
         # passed back to the API when thinking mode is enabled, or DeepSeek returns 400.
         original_content = self.ai_message.get("content", "")
@@ -672,11 +724,4 @@ class AiServer:
         plain = re.sub(r"^\|.*\|$", lambda m: m.group().replace("|", " · "), plain, flags=re.MULTILINE)
         # Collapse excessive newlines
         plain = re.sub(r"\n{3,}", "\n\n", plain)
-        # Remove horizontal rules
-        plain = re.sub(r"^[-*_]{3,}\s*$", "", plain, flags=re.MULTILINE)
-
-        # Truncate if still too long for QQ
-        if len(plain) > 2500:
-            plain = plain[:2400] + "\n\n...（内容过长已截断）"
-
-        return plain.strip()
+        # Remove hori
