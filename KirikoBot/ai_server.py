@@ -11,6 +11,7 @@ import requests
 from requests.adapters import HTTPAdapter, Retry
 
 import ai_metrics
+import antigravity_provider
 from config import Config
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,21 @@ def quick_chat(
 
     Returns the assistant text, or None when the call fails.
     """
+    if antigravity_provider.available():
+        started = time.perf_counter()
+        text, usage, error = antigravity_provider.quick_chat(
+            system_text, user_text, thinking=thinking, timeout=timeout,
+            max_output_tokens=max_tokens,
+        )
+        ai_metrics.record(
+            source=source, kind="quick",
+            model=Config.ANTIGRAVITY_MODEL, provider="antigravity",
+            latency_ms=(time.perf_counter() - started) * 1000,
+            usage=usage, success=not error, error=error,
+        )
+        # 超限 / 失败一律 None：业务本来就是「拿不到就走默认值」。
+        return text if not error else None
+
     messages: list[dict[str, Any]] = []
     if system_text:
         messages.append({"role": "system", "content": system_text})
@@ -123,11 +139,20 @@ class AiServer:
         self.source: str = "chat"
         self.group_id: str = ""
 
+        # antigravity provider 用：工具回调需要 robot，工具执行完的调用记录
+        # 也要交回 main 记账（provider 内部跑完了 SDK 的工具循环）。
+        self.robot: Any = None
+        self.tool_routes: dict[str, Any] = {}
+        self.self_contained_tools: set[str] = set()
+        self.provider_tool_calls: list[dict[str, Any]] = []
+        self.provider_self_contained: bool = False
+        self.last_usage: dict[str, Any] = {}
+
     def _record(self, kind: str, started: float, data: dict[str, Any] | None = None,
                 success: bool = True, error: str = "") -> None:
         ai_metrics.record(
             source=self.source, kind=kind, model=self.model_type,
-            group_id=self.group_id,
+            group_id=self.group_id, provider=antigravity_provider.provider_label(),
             latency_ms=(time.perf_counter() - started) * 1000,
             usage=data, success=success, error=error,
         )
@@ -146,12 +171,29 @@ class AiServer:
         session.mount("http://", adapter)
         return session
 
+    def bind_tools(self, robot: Any, routes: dict[str, Any],
+                   self_contained: set[str] | None = None) -> None:
+        """把工具回调交给 antigravity provider（deepseek 路径不读这些字段）。
+
+        SDK 的 Agent 自己在内部跑工具循环，所以它需要 robot 和 ROUTES；
+        签名不变是因为这些是可选属性，老调用方不设置也照旧工作。
+        """
+        self.robot = robot
+        self.tool_routes = dict(routes or {})
+        self.self_contained_tools = set(self_contained or set())
+
     def ai_request(self) -> None:
         # Reset to prevent stale tool_calls from leaking into history on error
         self.ai_message = {}
         self.ai_text = ""
         self.airesponse_tool_calls = []
         self.airesponse_tool_id = ""
+        self.provider_tool_calls = []
+        self.provider_self_contained = False
+
+        if antigravity_provider.available():
+            self._antigravity_request()
+            return
 
         request_dict: dict[str, Any] = {
             "messages": [
@@ -262,12 +304,45 @@ class AiServer:
             logger.exception("Failed to process markdown content")
             self.ai_text = raw_content
 
+    def _antigravity_request(self) -> None:
+        """主对话走 SDK：Agent 内部完成工具循环，这里只收最终文本。"""
+        started = time.perf_counter()
+        text, usage, error = antigravity_provider.chat(self)
+        self.last_usage = usage or {}
+        if error:
+            self._record("chat", started, data=usage or None,
+                         success=False, error=error)
+            self.ai_text = self._antigravity_error_text(error)
+            return
+        self._record("chat", started, data=usage or None, success=True)
+        if self.provider_self_contained:
+            # 自回工具（塔罗/点歌/表情包…）已经自己发过消息，再发一遍就重复
+            self.ai_text = ""
+            return
+        self.ai_text = self._format_for_qq(text) if text else ""
+
+    @staticmethod
+    def _antigravity_error_text(error: str) -> str:
+        low = (error or "").lower()
+        if "timeout" in low:
+            return "抱歉，AI思考时间有点长，请稍后再试~"
+        if "正忙" in error:
+            return "抱歉，这边正忙着呢，等一下再说~"
+        if "额度" in error or "quota" in low:
+            return "抱歉，AI用量暂时到上限了，等一会儿再试~"
+        if "key" in low:
+            return "抱歉，AI服务配置有问题，请联系管理员~"
+        return "抱歉，AI服务暂时不可用，请稍后再试~"
+
     def add_tool_result(self, tool_call_id: str, result: str) -> None:
         self.tool_results.append({"tool_call_id": tool_call_id, "content": result})
 
     def follow_up_request(self, original_tool_calls: list[dict[str, Any]]) -> None:
         """Send a follow-up request with tool call results injected into messages.
         This enables multi-turn conversation where the AI incorporates tool results."""
+        if antigravity_provider.available():
+            # SDK 的 Agent 自己循环到最终答复，不需要第二条 follow-up。
+            return
         # Capture original message fields before resetting. reasoning_content MUST be
         # passed back to the API when thinking mode is enabled, or DeepSeek returns 400.
         original_content = self.ai_message.get("content", "")
@@ -384,6 +459,21 @@ class AiServer:
         if image_url_or_path.startswith("file://"):
             image_url_or_path = image_url_or_path[7:]
 
+        system_prompt = prompt if prompt else "描述此图片的内容和情绪，30字以内"
+        if response_format == "json":
+            system_prompt += " 输出必须是纯JSON格式，不要markdown代码块。"
+
+        if antigravity_provider.available():
+            result = AiServer._antigravity_vision(
+                image_url_or_path, system_prompt, source=source,
+            )
+            if local_path:
+                try:
+                    _os.unlink(local_path)
+                except Exception:
+                    logger.debug("ai_server.vision_analyze 忽略了异常", exc_info=True)
+            return result
+
         # Build image content
         if image_url_or_path.startswith(("http://", "https://", "data:")):
             image_content = {"type": "image_url", "image_url": {"url": image_url_or_path}}
@@ -406,10 +496,6 @@ class AiServer:
                         logger.debug("ai_server.vision_analyze 忽略了异常", exc_info=True)
                 logger.exception("Unable to read image for vision analysis")
                 return None
-
-        system_prompt = prompt if prompt else "描述此图片的内容和情绪，30字以内"
-        if response_format == "json":
-            system_prompt += " 输出必须是纯JSON格式，不要markdown代码块。"
 
         payload: dict[str, Any] = {
             "model": Config.VISION_MODEL,
@@ -468,6 +554,43 @@ class AiServer:
                     logger.debug("ai_server.vision_analyze 忽略了异常", exc_info=True)
 
         return result
+
+    @staticmethod
+    def _antigravity_vision(path_or_url: str, prompt: str, *,
+                             source: str) -> str | None:
+        """Vision 走 SDK：先读成 bytes，再用 Image(data=, mime_type=)。"""
+        import os as _os
+
+        started = time.perf_counter()
+        try:
+            with open(path_or_url, "rb") as f:
+                data = f.read()
+        except Exception:
+            logger.exception("Vision: 无法读取图片 %r", path_or_url)
+            return None
+        ext = _os.path.splitext(path_or_url)[1].lower().lstrip(".")
+        mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+                "gif": "image/gif", "webp": "image/webp"}.get(ext, "image/png")
+        if mime == "image/gif":
+            # SDK 的 Image 只收 bmp/jpeg/png/webp；GIF 转首帧 PNG 再送。
+            try:
+                import io as _io
+
+                from PIL import Image as _PILImage
+                with _PILImage.open(_io.BytesIO(data)) as frame:
+                    buf = _io.BytesIO()
+                    frame.convert("RGB").save(buf, format="PNG")
+                    data, mime = buf.getvalue(), "image/png"
+            except Exception:
+                logger.exception("Vision: GIF 转 PNG 失败")
+                return None
+        text, usage, error = antigravity_provider.vision(data, mime, prompt)
+        ai_metrics.record(
+            source=source, kind="vision", model=Config.ANTIGRAVITY_MODEL,
+            provider="antigravity", latency_ms=(time.perf_counter() - started) * 1000,
+            usage=usage, success=not error, error=error,
+        )
+        return text if not error else None
 
     @staticmethod
     def vision_analyze_with_category(image_url_or_path: str) -> dict | None:
