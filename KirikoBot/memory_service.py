@@ -211,7 +211,15 @@ def _missing_requirements(source: str, summary: str, db: Any = None,
     return missing
 
 
-def _summarize_once(chunk_text: str, previous: str, extra_instruction: str = "") -> tuple[str, list[str]]:
+def _summarize_once(chunk_text: str, previous: str, extra_instruction: str = "",
+                    source: str = "summary") -> tuple[str, list[str]]:
+    """调一次模型生成摘要。
+
+    `source` 只影响 `ai_calls` 的记账：正常那次是 `summary`，两处重试都是
+    `summary_retry`。**不改任何请求内容**——但必须分开记，否则「一次摘要事件发
+    了两次调用」在指标里看起来就是「生成了两次摘要」，出问题时只能靠
+    `completion_tokens == max_tokens 且 reasoning_tokens 高` 反推是不是空响应。
+    """
     parts: list[str] = []
     if previous:
         parts.append(f"上一版摘要：\n{previous}")
@@ -225,7 +233,7 @@ def _summarize_once(chunk_text: str, previous: str, extra_instruction: str = "")
             max_tokens=800,
             temperature=0.2,
             thinking=False,
-            source="summary",
+            source=source,
         )
     except Exception:
         logger.exception("memory_service: 摘要调用异常")
@@ -244,6 +252,7 @@ def generate_summary(chunk_text: str, previous: str = "", db: Any = None,
         summary, facts = _summarize_once(
             chunk_text, previous,
             "【补充要求】上次输出为空。这次必须输出一段不超过 500 字的纯文本摘要。",
+            source="summary_retry",
         )
         if not summary:
             return "", []
@@ -253,7 +262,9 @@ def generate_summary(chunk_text: str, previous: str = "", db: Any = None,
             "【补充要求】上一版漏掉了源文里明确出现的：" + "、".join(missing) +
             "。这次必须保留这些内容，用原词或明确同义表达写进摘要。"
         )
-        retry_summary, retry_facts = _summarize_once(chunk_text, previous, instruction)
+        retry_summary, retry_facts = _summarize_once(
+            chunk_text, previous, instruction, source="summary_retry",
+        )
         if retry_summary:
             summary, facts = retry_summary, retry_facts
             logger.info("memory_service: 摘要缺 %s，已重试一次", "、".join(missing))

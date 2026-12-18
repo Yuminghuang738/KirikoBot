@@ -366,11 +366,25 @@ def test_openai_tier_is_declared():
     assert caps.supports_reasoning_passthrough is False
 
 
-def test_openai_tier_never_sends_a_reasoning_off_value():
-    """不认 `"none"` 的网关什么都不发——发错值只会静默按默认档跑。"""
-    caps = ai_capabilities.for_provider("openai")
+def test_openai_compat_off_value_comes_from_config(monkeypatch):
+    """通用档的「关思考」取值由 `AI_REASONING_OFF_VALUE` 决定，不是常量。
+
+    两种都要钉住：
+    - 没配（默认）→ 省略字段，落到服务端默认档（对未知网关唯一安全的默认）
+    - 配了实测值（本项目网关是 "none"）→ 真的关掉
+
+    把 "none" 写死进通用档是拿一台机器的实测去赌所有未来网关，失败形态是 400
+    或静默降级，两种都难查。`DEEPSEEK` 那条保持字面量，因为那是官方确认过的值。
+    """
+    monkeypatch.setattr(Config, "AI_REASONING_OFF_VALUE", "")
+    caps = ai_capabilities._openai_compat()
     assert caps.reasoning_off_value is None
     assert ai_capabilities.reasoning_param(False, caps=caps) == {}
+
+    monkeypatch.setattr(Config, "AI_REASONING_OFF_VALUE", "none")
+    caps = ai_capabilities._openai_compat()
+    assert caps.reasoning_off_value == "none"
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {"reasoning_effort": "none"}
 
 
 def test_openai_tier_still_sends_an_effort_when_thinking_is_wanted(monkeypatch):
@@ -393,7 +407,7 @@ def test_switching_to_openai_selects_the_generic_tier(monkeypatch):
     assert caps.name == "openai"
     assert ai_capabilities.active_provider_name() == "openai"
     assert caps.supports_balance is False
-    # 关思考只能靠「不下发」：别家不认 DeepSeek 的 "none"
+    # 默认不声明关值 → 省略字段（要发 "none" 得配 AI_REASONING_OFF_VALUE）
     assert caps.reasoning_off_value is None
     assert ai_capabilities.reasoning_param(False, caps=caps) == {}
 
@@ -487,6 +501,7 @@ def test_base_url_pointing_elsewhere_degrades_deepseek_capabilities(monkeypatch)
     assert caps.name == "openai"
     assert caps.supports_balance is False
     assert ai_capabilities.tool_allowed("check_balance") is False
+    # 退到通用档：默认不声明关值，要真的关思考靠 AI_REASONING_OFF_VALUE
     assert ai_capabilities.reasoning_param(False) == {}
 
 
@@ -599,3 +614,4 @@ def test_background_caps_follow_the_base_url_not_the_switch(monkeypatch):
         "https://api.deepseek.com/chat/completions",
     )
     assert ai_capabilities.background_caps() is ai_capabilities.DEEPSEEK
+

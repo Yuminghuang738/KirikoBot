@@ -88,6 +88,15 @@ class Config:
         or os.getenv("DEEPSEEK_REASONING_EFFORT")
         or "low"
     )
+    # 通用 OpenAI 兼容档「关思考」要下发的 reasoning_effort 取值。
+    # 留空 = 不声明（省略该字段，落到服务端默认档）——这是对未知网关最保守的行为。
+    # 只在**你实测过这台网关认这个值**时才填：本项目的国内网关认 "none"
+    # （实测 2.21s / reasoning_tokens=0），所以线上 .env 写 AI_REASONING_OFF_VALUE=none。
+    # 别把某台机器的实测写进能力档：`OPENAI_COMPAT` 的语义是「任何非 DeepSeek 的
+    # OpenAI 兼容网关」，发错值不会报错，只会静默按默认档跑（思考吃光 max_tokens）。
+    AI_REASONING_OFF_VALUE: Final[str] = (
+        os.getenv("AI_REASONING_OFF_VALUE") or ""
+    ).strip()
 
     # ── 联网搜索 / 余额：DeepSeek 原生接口，地址只认自己 ──
     # 搜索和余额都不是 OpenAI 协议的一部分，换一家对话后端不代表人家也有
