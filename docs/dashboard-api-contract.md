@@ -59,6 +59,7 @@
 ### 4.2 对话 / 群消息 / 画像
 
 - `GET /api/history`：最近 50 条，倒序。`has_tools` 是布尔（有没有工具调用），`tool_calls` 是原始 JSON 字符串，`reasoning` 是思维链原文（可能为空串）。
+- `GET /api/history` 的 `provider` / `model`（**可选，字符串**）：这条回复由哪个模型生成，`provider` 是 `gemini` / `gateway` / `deepseek`，`model` 是具体名（如 `gemini-4-helium`、`deepseek-v4.1-flash-1214`）。**用户消息为空字符串，老数据可能没有这两个字段。** 前端只在助手回复上显示短名小标签（`gemini-4-helium` → `Gemini`、`deepseek-v4.1-flash-1214` → `DS-4.1`），完整名放 `title` 悬停可见；空值 / 缺失 / 非字符串一律不渲染，不占位。这两个字段**是字符串，前端不做任何数值运算**（不 `toFixed`、不 `+` 拼接计算）。
 - `GET /api/messages`：最近 100 条群消息，`content` 截断到 100 字。
 - `GET /api/profiles`：后端已把老画像 `normalize` 成 `stable` / `recent` 两层，前端只按新结构读。`memories` 是最多 3 条共同记忆字符串。
 - 画像页同时读 `GET /api/affection`（全局好感度，一人一条）和 `GET /api/groups`（把 `group_id` 映射成群名）。这两个失败时页面仍要渲染画像，好感度块降级显示「暂无记录」。
@@ -167,7 +168,8 @@
     {
       "id": "history", "method": "GET", "path": "/api/history", "panel": true,
       "consumer": "app.js:chatHTML", "probe": true,
-      "required": {"records": "list", "records[].user_id": "str", "records[].group_id": "str|null", "records[].role": "str", "records[].content": "str", "records[].has_tools": "bool", "records[].time": "str", "records[].tool_calls": "str", "records[].reasoning": "str"}
+      "required": {"records": "list", "records[].user_id": "str", "records[].group_id": "str|null", "records[].role": "str", "records[].content": "str", "records[].has_tools": "bool", "records[].time": "str", "records[].tool_calls": "str", "records[].reasoning": "str"},
+      "optional": {"records[].provider": "str", "records[].model": "str"}
     },
     {
       "id": "profiles", "method": "GET", "path": "/api/profiles", "panel": true,
