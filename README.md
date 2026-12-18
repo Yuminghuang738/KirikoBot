@@ -72,7 +72,7 @@ KirikoBot 是一个跑在 QQ 上的聊天机器人：**LLBot（OneBot）负责 Q
 | | 🔁 `explain_self` | 调试：回放上一轮工具链与回复原文 |
 | 常驻 | 🕐 `get_current_time` | 相对时间计算 |
 
-> 除 `get_current_time` 外，其余功能都能在面板里**按群/按用户独立开关**（19 项）。
+> 除 `get_current_time` 外，其余功能都能在面板里**按群/按用户独立开关**（18 项）。
 
 ### 🖼 图片与群聊
 
