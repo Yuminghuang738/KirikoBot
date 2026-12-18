@@ -37,7 +37,6 @@ class JudgeService:
     自学习（上一轮的教训记录）已移除：模型侧的决策不靠外挂笔记纠正，记录几乎没有作用还白白占输入。
     """
 
-    MODEL = Config.DEEPSEEK_MODEL
     TIMEOUT = 15
     MAX_TOKENS = 120
     MAX_DELTA = 2.0        # hard clamp for the per-message delta
@@ -114,7 +113,9 @@ class JudgeService:
         text = quick_chat(
             self.SYSTEM_PROMPT, prompt,
             max_tokens=self.MAX_TOKENS, temperature=0, timeout=self.TIMEOUT,
-            model=self.MODEL, source="judge",
+            # 现读 Config：类属性在 import 时求值，换了 provider/模型之后
+            # 整个进程还按旧模型记账，查 ai_calls 会看到错的 model。
+            model=Config.AI_MODEL, source="judge",
         )
         if text is None:
             logger.info("AI judge skipped (API unavailable)")

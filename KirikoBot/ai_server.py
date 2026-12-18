@@ -10,11 +10,39 @@ import markdown
 import requests
 from requests.adapters import HTTPAdapter, Retry
 
+import ai_capabilities
 import ai_metrics
 import antigravity_provider
 from config import Config
 
 logger = logging.getLogger(__name__)
+
+
+def _thinking_fields(enabled: bool, effort: str | None = None) -> dict[str, Any]:
+    """构造「思考怎么开/怎么关」的请求字段，按 provider 能力分三种情况。
+
+    - provider 有开关（DeepSeek HTTP）：开着发 `thinking: {type: enabled}` +
+      `reasoning_effort`；关着只发 `thinking: {type: disabled}`。
+      **关的这一支不能省** —— reasoning_effort 没有 OFF 档，API 默认是 high，
+      少了它就等于让 judge / profile / memory / vision 静默跑高档，是成本回归。
+    - provider 没开关但认 `reasoning_effort`（纯 OpenAI 兼容网关）：开着发
+      `reasoning_effort`；关着什么都不发，由网关用自己的默认值。
+    - 两者都不认（SDK 在进程内自己管思考档）：什么都不发。
+
+    行数不多，但它是「删掉厂商名」之后唯一还知道 thinking 存在的地方，
+    所以单独一个函数，别在四个调用点各写一遍。
+    """
+    caps = ai_capabilities.active()
+    if not enabled:
+        if caps.supports_thinking_toggle:
+            return {"thinking": {"type": "disabled"}}
+        return {}
+    fields: dict[str, Any] = {}
+    if caps.supports_thinking_toggle:
+        fields["thinking"] = {"type": "enabled"}
+    if caps.supports_reasoning_effort:
+        fields["reasoning_effort"] = effort or Config.AI_REASONING_EFFORT
+    return fields
 
 
 def quick_chat(
@@ -60,22 +88,20 @@ def quick_chat(
 
     payload: dict[str, Any] = {
         "messages": messages,
-        "model": model or Config.DEEPSEEK_MODEL,
-        "thinking": {"type": "enabled" if thinking else "disabled"},
+        "model": model or Config.AI_MODEL,
         "max_tokens": max_tokens,
         "temperature": temperature,
         "stream": False,
     }
-    if thinking:
-        payload["reasoning_effort"] = Config.DEEPSEEK_REASONING_EFFORT
+    payload.update(_thinking_fields(thinking))
 
     started = time.perf_counter()
     try:
         resp = requests.post(
-            Config.DEEPSEEK_API,
+            Config.AI_BASE_URL,
             headers={
                 "Content-Type": "application/json",
-                "Authorization": f"Bearer {Config.DEEPSEEK_TOKEN}",
+                "Authorization": f"Bearer {Config.AI_API_KEY}",
             },
             json=payload,
             timeout=timeout or Config.REQUEST_TIMEOUT,
@@ -109,9 +135,9 @@ class AiServer:
         user_text: str,
         history_list: list[dict[str, Any]] | None = None,
         tools: list[dict[str, Any]] | None = None,
-        model_type: str = Config.DEEPSEEK_MODEL,
+        model_type: str = Config.AI_MODEL,
         thinking_type: str = "disabled",
-        reasoning_effort: str = Config.DEEPSEEK_REASONING_EFFORT,
+        reasoning_effort: str = Config.AI_REASONING_EFFORT,
     ) -> None:
         if history_list is None:
             history_list = []
@@ -202,7 +228,6 @@ class AiServer:
                 {"content": self.user_text, "role": "user"},
             ],
             "model": self.model_type,
-            "thinking": {"type": self.thinking_type},
             "tools": self.tools,
             "tool_choice": "auto",
             "response_format": {"type": "text"},
@@ -217,14 +242,15 @@ class AiServer:
             "logprobs": False,
             "top_logprobs": None,
         }
-        if self.thinking_type == "enabled":
-            # Only meaningful with thinking on; the API rejects/defaults otherwise.
-            request_dict["reasoning_effort"] = self.reasoning_effort
+        # 思考开关按 provider 能力下发，见 _thinking_fields。
+        request_dict.update(
+            _thinking_fields(self.thinking_type == "enabled", self.reasoning_effort)
+        )
 
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "Authorization": f"Bearer {Config.DEEPSEEK_TOKEN}",
+            "Authorization": f"Bearer {Config.AI_API_KEY}",
         }
 
         session = self._create_session()
@@ -233,7 +259,7 @@ class AiServer:
         try:
             logger.debug("DeepSeek request: %s", json.dumps(request_dict, ensure_ascii=False))
             response = session.post(
-                Config.DEEPSEEK_API,
+                Config.AI_BASE_URL,
                 headers=headers,
                 data=json.dumps(request_dict),
                 timeout=Config.REQUEST_TIMEOUT,
@@ -356,7 +382,9 @@ class AiServer:
 
         # Build messages: system + history + user + assistant(tool_calls) + tool_results
         assistant_msg: dict[str, Any] = {"role": "assistant", "tool_calls": original_tool_calls}
-        if original_reasoning:
+        # 只有声明需要回传的 provider 才塞回去：DeepSeek 开着思考时必须回传，
+        # 否则 400；严格厂商多了这个未知字段同样 400。
+        if original_reasoning and ai_capabilities.active().supports_reasoning_passthrough:
             assistant_msg["reasoning_content"] = original_reasoning
         if original_content:
             assistant_msg["content"] = original_content
@@ -372,7 +400,6 @@ class AiServer:
         request_dict: dict[str, Any] = {
             "messages": follow_up_messages,
             "model": self.model_type,
-            "thinking": {"type": self.thinking_type},
             "max_tokens": 6000,
             "frequency_penalty": 0,
             "presence_penalty": 0,
@@ -380,13 +407,14 @@ class AiServer:
             "top_p": 0.9,
             "stream": False,
         }
-        if self.thinking_type == "enabled":
-            request_dict["reasoning_effort"] = self.reasoning_effort
+        request_dict.update(
+            _thinking_fields(self.thinking_type == "enabled", self.reasoning_effort)
+        )
 
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "Authorization": f"Bearer {Config.DEEPSEEK_TOKEN}",
+            "Authorization": f"Bearer {Config.AI_API_KEY}",
         }
 
         session = self._create_session()
@@ -395,7 +423,7 @@ class AiServer:
         try:
             logger.debug("Follow-up request: %s", json.dumps(request_dict, ensure_ascii=False))
             response = session.post(
-                Config.DEEPSEEK_API,
+                Config.AI_BASE_URL,
                 headers=headers,
                 data=json.dumps(request_dict),
                 timeout=Config.REQUEST_TIMEOUT,
@@ -428,13 +456,16 @@ class AiServer:
         """Analyze an image via DeepSeek's vision model.
 
         Uses the same endpoint and token as the chat model
-        (Config.DEEPSEEK_API + Config.DEEPSEEK_TOKEN) with Config.VISION_MODEL.
+        (Config.AI_BASE_URL + Config.AI_API_KEY) with Config.VISION_MODEL.
         Supports HTTP URLs and local file paths (via base64 data URI).
         Downloads remote URLs locally to avoid CDN access issues.
         Returns the API response content string, or None if vision is unavailable.
         """
         if not Config.VISION_ENABLED:
             logger.debug("Vision disabled (set VISION_ENABLED=1 in .env)")
+            return None
+        if not ai_capabilities.active().supports_vision:
+            logger.info("Vision skipped: provider 不支持图像理解")
             return None
 
         import base64
@@ -511,19 +542,19 @@ class AiServer:
             ],
             "max_tokens": max_tokens,
             "temperature": temperature,
-            # Image understanding / sticker tagging needs no chain-of-thought;
-            # leaving it on would silently run at the default `high` effort.
-            "thinking": {"type": "disabled"},
         }
+        # Image understanding / sticker tagging needs no chain-of-thought;
+        # leaving it on would silently run at the default `high` effort.
+        payload.update(_thinking_fields(False))
 
         session = AiServer._create_session()
         started = time.perf_counter()
         try:
             resp = session.post(
-                Config.DEEPSEEK_API,
+                Config.AI_BASE_URL,
                 headers={
                     "Content-Type": "application/json",
-                    "Authorization": f"Bearer {Config.DEEPSEEK_TOKEN}",
+                    "Authorization": f"Bearer {Config.AI_API_KEY}",
                 },
                 json=payload,
                 timeout=45,

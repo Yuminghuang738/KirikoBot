@@ -30,6 +30,7 @@ from affection_service import AffectionService
 from balance_service import BalanceService
 from ai_tools_list import AiTools
 from config import Config
+import ai_capabilities
 import ai_metrics
 import dashboard_auth
 from chat_history import load_history, save_turn
@@ -289,9 +290,16 @@ def _seed_group(gid: str) -> None:
 
 def _enabled_tools(disabled: set[str] | None = None) -> list[dict[str, Any]]:
     """Every AI tool minus those whose feature is disabled for this scope.
-    All tool selection now happens in the model via native function calling."""
+    All tool selection now happens in the model via native function calling.
+
+    两道闸：
+    1. feature 开关（群/用户自己关掉的）；
+    2. provider 能力（当前后端根本做不到的工具，比如没有余额接口的
+       provider 就不该把 check_balance 下发给模型 —— 模型看得见就会去调，
+       调不通它还会照着错误编一句答给用户）。"""
     banned = disabled_tool_names(disabled or set())
-    return [t for t in tools_def.ai_tools() if t["function"]["name"] not in banned]
+    available = [t for t in tools_def.ai_tools() if t["function"]["name"] not in banned]
+    return ai_capabilities.filter_tools(available)
 
 
 def _tool_chain_json(tool_calls: Any) -> str:
@@ -689,7 +697,7 @@ def main_logic(robot: RobotServer) -> None:
             logger.info("Group chat with %s (%d tools)", robot.user_name, len(active_tools))
 
         ai = AiServer(system_prompt, user_text, history, active_tools,
-                      model_type=Config.DEEPSEEK_MODEL, thinking_type="enabled")
+                      model_type=Config.AI_MODEL, thinking_type="enabled")
         ai.group_id = robot.group_id or ""   # metrics attribution
         # antigravity provider 在 Agent 内部跑工具循环，需要 robot / ROUTES；
         # deepseek 路径不读这些字段，行为不变。测试里的替身没有这个方法。
@@ -858,7 +866,7 @@ def status():
     except Exception:
         logger.debug("main.status 忽略了异常", exc_info=True)
     uptime_sec = int(time.time() - _start_time)
-    return jsonify({"ok": True, "model": Config.DEEPSEEK_MODEL, "thinking": "enabled",
+    return jsonify({"ok": True, "model": Config.AI_MODEL, "thinking": "enabled",
                     "tools": len(tools_def.ai_tools()), "groups": len(_seeded_groups),
                     "uptime": uptime_sec,
                     "scheduler": scheduler._running, "stickers": sticker_count})

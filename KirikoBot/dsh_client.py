@@ -42,13 +42,13 @@ def _resolve_dsh_api_key() -> str:
         except Exception:
             logger.debug("从 credentials.yaml 读取 DEEPSEEK_API_KEY 失败", exc_info=True)
 
-    # 3. 回退到 Config.DEEPSEEK_TOKEN（确保与 KirikoBot 完全对齐）
-    return (Config.DEEPSEEK_TOKEN or "").strip()
+    # 3. 回退到 Config.AI_API_KEY（确保与 KirikoBot 完全对齐）
+    return (Config.AI_API_KEY or "").strip()
 
 
 def _resolve_base_url() -> str:
-    """从 Config.DEEPSEEK_API 推出 API 根地址。"""
-    api = (Config.DEEPSEEK_API or "https://api.deepseek.com").strip()
+    """从 Config.AI_BASE_URL 推出 API 根地址。"""
+    api = (Config.AI_BASE_URL or "https://api.deepseek.com").strip()
     for suffix in ("/v1/chat/completions", "/chat/completions"):
         if api.endswith(suffix):
             api = api[: -len(suffix)]
@@ -60,7 +60,7 @@ def ensure_dsh_patch_file(workspace_dir: str) -> str:
     """动态生成与 KirikoBot 凭据、端点与思考等级对齐的 DSH patch 文件。"""
     patch_file = os.path.join(workspace_dir, "auto_dsh_patch.yml")
     base_url = _resolve_base_url()
-    model_name = Config.DEEPSEEK_MODEL or "deepseek-flash"
+    model_name = Config.AI_MODEL or "deepseek-flash"
     effort = Config.DSH_REASONING_EFFORT or "off"
 
     # 仅当环境变量显式指定了外部自定义 patch 文件时才使用；否则默认动态生成对齐配置
