@@ -691,12 +691,40 @@ def main_logic(robot: RobotServer) -> None:
         ai = AiServer(system_prompt, user_text, history, active_tools,
                       model_type=Config.DEEPSEEK_MODEL, thinking_type="enabled")
         ai.group_id = robot.group_id or ""   # metrics attribution
+        # antigravity provider 在 Agent 内部跑工具循环，需要 robot / ROUTES；
+        # deepseek 路径不读这些字段，行为不变。测试里的替身没有这个方法。
+        if hasattr(ai, "bind_tools"):
+            ai.bind_tools(robot, ROUTES, SELF_CONTAINED_TOOLS)
         ai.ai_request()
 
         # Log thinking chain
         _log_thinking(robot.user_name, ai.reasoning_content)
 
         tool_calls = ai.ai_message.get("tool_calls") if ai.ai_message else None
+        # antigravity 的 SDK 已经替我们执行完工具；这里只补记账，绝不重复执行。
+        provider_calls = list(getattr(ai, "provider_tool_calls", []) or [])
+        for tc in provider_calls:
+            fn = tc.get("function", {}).get("name", "")
+            if not fn:
+                continue
+            if "affection" not in disabled:
+                try:
+                    affection_service.record_tool_usage(
+                        db, robot.user_id, robot.group_id, robot.user_name,
+                    )
+                except Exception:
+                    logger.debug("main.main_logic 忽略了异常", exc_info=True)
+            if fn != "dsh_agent":
+                try:
+                    db.record_tool_usage(
+                        fn, robot.user_id, robot.group_id,
+                        arguments=tc.get("function", {}).get("arguments", ""),
+                        result=getattr(ai, "handled_summary", "") or "",
+                        reasoning=ai.reasoning_content or "",
+                    )
+                except Exception:
+                    logger.debug("tool chain record failed", exc_info=True)
+
         final_text = ""
         if tool_calls:
             tc_list = tool_calls if isinstance(tool_calls, list) else [tool_calls]
@@ -763,7 +791,7 @@ def main_logic(robot: RobotServer) -> None:
         # thinking model can spend its whole budget on reasoning and return no
         # content at all. Self-contained tools have already replied for the
         # turn, so they are exempt.
-        handled = bool(tool_calls)
+        handled = bool(tool_calls) or bool(provider_calls)
         if not final_text and not handled:
             final_text = filler_for(robot.msg)
             logger.warning("Model returned no text; sending a filler line instead")
@@ -773,7 +801,7 @@ def main_logic(robot: RobotServer) -> None:
         saved_text = final_text or getattr(ai, "handled_summary", "") or ""
         _save_turn(robot.user_id, robot.group_id, robot.msg, saved_text,
                    reasoning=ai.reasoning_content or "",
-                   tool_chain=_tool_chain_json(tool_calls),
+                   tool_chain=_tool_chain_json(tool_calls or provider_calls),
                    # A self-contained tool replied on its own, so this turn is
                    # answered even though final_text stayed empty.
                    handled=handled)

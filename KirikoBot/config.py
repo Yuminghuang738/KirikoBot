@@ -57,6 +57,39 @@ class Config:
     # Background calls (vision, judge, profiling) pass
     # thinking: disabled explicitly and are unaffected by this setting.
     DEEPSEEK_REASONING_EFFORT: Final[str] = os.getenv("DEEPSEEK_REASONING_EFFORT") or "low"
+
+    # ── AI provider ───────────────────────────────────
+    # 调用层可切两个后端：deepseek（默认，OpenAI 兼容 HTTP）和 antigravity
+    # （Google Antigravity SDK，本地 localharness 子进程）。默认不切，便于灰度
+    # 和一根开关回滚：AI_PROVIDER=deepseek 即可。
+    AI_PROVIDER: Final[str] = (os.getenv("AI_PROVIDER") or "deepseek").strip().lower()
+    # Antigravity SDK **只认** AI Studio 的 Gemini API key（api_key /
+    # GEMINI_API_KEY / Vertex ADC）。实测不读 Antigravity IDE 的登录态，
+    # 所以没有 key 时整条 antigravity 路径直接降级回 deepseek，不抛给业务。
+    GEMINI_API_KEY: Final[str] = (os.getenv("GEMINI_API_KEY") or "").strip()
+    ANTIGRAVITY_MODEL: Final[str] = os.getenv("ANTIGRAVITY_MODEL") or "gemini-4-hydrogen"
+    # minimal / low / medium / high / xhigh；默认 medium，主对话不需要 xhigh
+    ANTIGRAVITY_THINKING: Final[str] = (
+        os.getenv("ANTIGRAVITY_THINKING") or "medium"
+    ).strip().lower()
+    # 单次 Agent 调用的墙钟上限（含所有工具轮次）。harness 起进程本身要几秒。
+    ANTIGRAVITY_TIMEOUT: Final[int] = int(os.getenv("ANTIGRAVITY_TIMEOUT") or "150")
+    # 主对话单轮预算：模型调用次数 / 工具调用次数上限，防止一个回合内失控。
+    ANTIGRAVITY_MAX_MODEL_CALLS: Final[int] = int(
+        os.getenv("ANTIGRAVITY_MAX_MODEL_CALLS") or "12"
+    )
+    ANTIGRAVITY_MAX_TOOL_CALLS: Final[int] = int(
+        os.getenv("ANTIGRAVITY_MAX_TOOL_CALLS") or "8"
+    )
+    # quick_chat（judge / profile / memory 等后台任务）每小时调用上限。
+    # 0 = 不限。超限直接返回 None，业务按现有「拿不到结果走默认值」处理。
+    QUICK_CHAT_HOURLY_LIMIT: Final[int] = int(
+        os.getenv("QUICK_CHAT_HOURLY_LIMIT") or "120"
+    )
+    # 等 harness 空闲的最长秒数；等不到就本次降级，避免线程永久堆积。
+    ANTIGRAVITY_LOCK_WAIT: Final[int] = int(
+        os.getenv("ANTIGRAVITY_LOCK_WAIT") or "30"
+    )
     # OPTIONAL extra notes appended AFTER the built-in persona. Kiriko's
     # identity and delivery rules live in prompt_builder.PERSONA — that is the
     # single source of truth, and anything here is explicitly subordinate to it

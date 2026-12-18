@@ -62,6 +62,7 @@ def record(
     success: bool = True,
     error: str = "",
     group_id: str = "",
+    provider: str = "",
 ) -> None:
     """Record one API call. Silently does nothing when no sink is wired."""
     if _sink is None:
@@ -71,6 +72,7 @@ def record(
             "source": source or "unknown",
             "kind": kind,
             "model": model or Config.DEEPSEEK_MODEL,
+            "provider": str(provider or ""),
             "group_id": str(group_id or ""),
             "latency_ms": max(0, int(latency_ms)),
             "success": 1 if success else 0,
@@ -95,8 +97,9 @@ class timed:
     """
 
     def __init__(self, *, source: str, kind: str = "chat", model: str = "",
-                 group_id: str = "") -> None:
+                 group_id: str = "", provider: str = "") -> None:
         self.source = source
+        self.provider = provider
         self.kind = kind
         self.model = model
         self.group_id = group_id
@@ -122,5 +125,6 @@ class timed:
             usage=self.usage,
             success=self.success,
             error=self.error,
+            provider=self.provider,
         )
         return False  # never swallow the exception
