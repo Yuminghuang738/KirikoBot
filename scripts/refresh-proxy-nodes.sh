@@ -86,19 +86,20 @@ trap cleanup EXIT
 
 URL="$(tr -d '\r\n' < "$SUB_FILE")"
 [[ -n "$URL" ]] || die "$SUB_FILE 是空的"
+# 订阅地址要经 `curl -K -` 的配置文件传进去，先挡掉能破坏配置格式的字符
+printf '%s' "$URL" | grep -qE '^[[:alnum:]:/_?=&%~.+-]+$' \
+    || die "$SUB_FILE 里有异常字符，拒绝拼进 curl 配置"
 
 log "拉订阅（来源 $SUB_FILE，内容不打印）"
 if (( DIRECT_FETCH )); then
     log "取订阅：宿主机直连"
-    curl -fsSL --max-time 60 -o "$WORK/sub.raw" "$URL" \
+    printf 'url = "%s"\n' "$URL" | curl -fsSL --max-time 60 -K - -o "$WORK/sub.raw" \
         || die "直连拉订阅失败（订阅域名常对直连返 403，试试去掉 --direct-fetch）"
 else
     log "取订阅：经 $FETCH_CONTAINER 走 $FETCH_PROXY"
-    # URL 通过 stdin 传进去，不进 argv：宿主机 ps 看不到订阅地址
-    if ! printf '%s' "$URL" | docker exec -i -e FETCH_PROXY_URL="$FETCH_PROXY" "$FETCH_CONTAINER" sh -c '
-        cat > /tmp/__kiriko_sub_url
-        trap "rm -f /tmp/__kiriko_sub_url" EXIT
-        curl -fsSL --max-time 60 -x "$FETCH_PROXY_URL" "$(cat /tmp/__kiriko_sub_url)"
+    # URL 走 stdin 的 curl 配置（-K -），宿主机和容器里的 ps 都看不到订阅地址
+    if ! printf 'url = "%s"\n' "$URL" | docker exec -i -e FETCH_PROXY_URL="$FETCH_PROXY" "$FETCH_CONTAINER" sh -c '
+        curl -fsSL --max-time 60 -x "$FETCH_PROXY_URL" -K -
     ' > "$WORK/sub.raw"; then
         die "经代理拉订阅失败（容器 $FETCH_CONTAINER / 代理 $FETCH_PROXY）；确认 proxy 容器在跑，或用 --direct-fetch"
     fi
@@ -151,7 +152,7 @@ fi
 if (( DRY_RUN )); then
     log "dry-run：不写 $NODES_FILE、不重启 $SERVICE"
     head -3 "$WORK/nodes.new" \
-        | sed -E 's/(password|uuid|auth|psk|server|servername|sni|Host):[^,}]*/\1: <redacted>/g'
+        | sed -E 's/(password|uuid|auth|psk|server|servername|sni|Host|path|public-key|short-id|ws-opts|reality-opts|headers):[^,}]*/\1: <redacted>/g'
     exit 0
 fi
 
