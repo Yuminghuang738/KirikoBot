@@ -57,16 +57,20 @@ ANTIGRAVITY = Capabilities(
     supports_reasoning_effort=False,
 )
 
-# 主对话第一跳用的 Gemini（OpenAI 兼容端点）。它**不是** `AI_PROVIDER` 的取值，
-# 所以不进 `KNOWN`：主对话走它，后台调用仍然走 `AI_BASE_URL` 网关，两条链路的
-# 能力必须分开问。能力上是典型严格实现——没有 thinking 方言（给了会 400）、
-# 没有余额接口、不回传 reasoning_content，只认官方 reasoning_effort。
+# 主对话的第一跳：Gemini 的 OpenAI 兼容端点。它**不是** AI_PROVIDER 的又一种
+# 落点，而是另一条链路——主对话走它，判官 / 画像 / 记忆 / 摘要 / 工具后续措辞
+# 仍然打 AI_BASE_URL 那个国内网关。所以它不进 KNOWN：`current()` 回答的是
+# 「后台那条路能做什么」，而主对话的能力要单独问（见下面的 GEMINI 声明）。
 GEMINI = Capabilities(
     name="gemini",
     supports_tools=True,
-    supports_vision=True,
+    # 视觉仍走网关（这一版不碰 vision_analyze），这里声明不支持，免得以后有人
+    # 以为主对话这条链路能接图。
+    supports_vision=False,
     supports_balance=False,
     supports_reasoning_passthrough=False,
+    # Gemini 不认 DeepSeek 的 `thinking` 方言；而且 thinking 与 reasoning_effort
+    # 不能同时发。只发官方 reasoning_effort。
     supports_thinking_toggle=False,
     supports_reasoning_effort=True,
 )
@@ -76,6 +80,18 @@ KNOWN: dict[str, Capabilities] = {
     "deepseek": DEEPSEEK,
     "antigravity": ANTIGRAVITY,
 }
+
+
+def gemini_active() -> bool:
+    """主对话这一轮会不会真的打 Gemini：开关 + key 都要有。
+
+    没有 key 时整条第一跳关掉，行为与接入前完全一致——回滚开关就是
+    `AI_PROVIDER=deepseek` 或者清空 `GEMINI_API_KEY`。
+    """
+    provider = str(getattr(Config, "AI_PROVIDER", "") or "").strip().lower()
+    return provider == "gemini" and bool(
+        str(getattr(Config, "GEMINI_API_KEY", "") or "").strip()
+    )
 
 
 def for_provider(name: str) -> Capabilities:
@@ -93,23 +109,6 @@ def current() -> Capabilities:
     # 唯一真源：provider_label() 已经把「开关开没开、SDK/key 在不在」解析成
     # 实际落点；能力层再自己判断一遍，两份判断迟早分叉（Aya ① 就是这么漏的）。
     return for_provider(antigravity_provider.provider_label())
-
-
-def thinking_extra(caps: Capabilities, *, thinking: bool, effort: str) -> dict[str, Any]:
-    """「这一轮要不要思考」的全部表达，按能力位拼，不按厂商名。
-
-    - 有 `thinking` 开关的后端（DeepSeek）：下发 `thinking:{type}`；
-    - 只有 `reasoning_effort` 的后端（Gemini）：思考时只发档位。
-
-    **两个字段不能同时发**，所以只有这一份实现：两份实现迟早有一份会两个都
-    发出去，而那个 400 只会出现在线上。
-    """
-    extra: dict[str, Any] = {}
-    if caps.supports_thinking_toggle:
-        extra["thinking"] = {"type": "enabled" if thinking else "disabled"}
-    if thinking and caps.supports_reasoning_effort:
-        extra["reasoning_effort"] = effort
-    return extra
 
 
 # ── 工具按能力过滤 ────────────────────────────────────────
@@ -143,6 +142,11 @@ def filter_tools(tools: list[dict[str, Any]],
 
 def startup_line() -> str:
     """启动时打一行：**实际在跑的那个**是谁、为什么，日志里能看出有没有静默回落。"""
+    if gemini_active():
+        return (
+            f"AI provider: gemini（主对话 model={Config.GEMINI_MODEL}；"
+            f"后台 model={Config.AI_MODEL}）"
+        )
     if antigravity_provider.provider_label() == "antigravity":
         return f"AI provider: antigravity（model={Config.ANTIGRAVITY_MODEL}）"
     reason = antigravity_provider.unavailable_reason()

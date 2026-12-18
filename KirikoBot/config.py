@@ -85,41 +85,36 @@ class Config:
     DEEPSEEK_MODEL: Final[str] = AI_MODEL
     DEEPSEEK_REASONING_EFFORT: Final[str] = AI_REASONING_EFFORT
 
-    # ── 出境代理 ──────────────────────────────────────
-    # 只有发往 Google 生成式 API 的请求显式传它（见 ai_proxy / gemini_provider）；
-    # 网关、QQ、网易云、用户发来的图片 URL 一律直连，**不读 HTTPS_PROXY**。
-    # 用 compose 服务名，容器重建换 IP 也不失效；显式配成空串 = 不用代理。
-    AI_PROXY: Final[str] = (
-        os.getenv("AI_PROXY", "http://proxy:7890") or ""
-    ).strip()
-
-    # ── 主对话第一跳：Gemini（OpenAI 兼容端点）────────────
-    # 和 AI_BASE_URL 是**两条链路**，不是同一家厂商的两套配置：主对话每轮先问
-    # 这里一次，判官 / 画像 / 记忆 / 摘要 / 视觉仍然打 AI_BASE_URL 那个网关。
-    # GEMINI_API_KEY 为空时整条第一跳关闭，行为与接入前完全一致——回滚开关就是它。
-    GEMINI_BASE_URL: Final[str] = (
-        (os.getenv("GEMINI_BASE_URL") or "").strip()
-        or "https://generativelanguage.googleapis.com/v1beta/openai"
-    ).rstrip("/")
-    # 实测：带 think 的思考型 id 在小 max_tokens 下会烧光预算、返回空 content，
-    # 所以模型名以能被普通对话用住为准，不用「文档里最像的那个」。
-    GEMINI_MODEL: Final[str] = (
-        os.getenv("GEMINI_MODEL") or "gemini-4-helium"
-    ).strip()
-    # 主对话是「要发给群里的字」，思考开、档位低：low 比 high 更快也更像人在说话。
-    GEMINI_EFFORT: Final[str] = (
-        os.getenv("GEMINI_EFFORT") or "low"
-    ).strip().lower()
-
     # ── AI provider ───────────────────────────────────
-    # 调用层可切两个后端：deepseek（默认，OpenAI 兼容 HTTP）和 antigravity
-    # （Google Antigravity SDK，本地 localharness 子进程）。默认不切，便于灰度
-    # 和一根开关回滚：AI_PROVIDER=deepseek 即可。
+    # 三个落点：deepseek（默认，OpenAI 兼容 HTTP）、antigravity（Google
+    # Antigravity SDK，本地 localharness 子进程）、gemini（Google 的 OpenAI 兼容
+    # 端点，只接主对话，后台仍走 AI_BASE_URL）。默认不切，便于灰度和一根开关
+    # 回滚：AI_PROVIDER=deepseek 即可。
     AI_PROVIDER: Final[str] = (os.getenv("AI_PROVIDER") or "deepseek").strip().lower()
     # Antigravity SDK **只认** AI Studio 的 Gemini API key（api_key /
     # GEMINI_API_KEY / Vertex ADC）。实测不读 Antigravity IDE 的登录态，
     # 所以没有 key 时整条 antigravity 路径直接降级回 deepseek，不抛给业务。
+    # 主对话切 Gemini 也用同一把 key（OpenAI 兼容端点就是 Bearer 鉴权）。
     GEMINI_API_KEY: Final[str] = (os.getenv("GEMINI_API_KEY") or "").strip()
+    # 主对话第一跳。**每轮恰好一次**是硬约束：免费档只有 5 次/分钟，多一轮就是
+    # 群聊直接卡死，所以这里没有重试、没有「再问一次补措辞」的循环。
+    GEMINI_BASE_URL: Final[str] = (
+        (os.getenv("GEMINI_BASE_URL") or "").strip()
+        or "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    )
+    GEMINI_MODEL: Final[str] = (
+        os.getenv("GEMINI_MODEL") or "gemini-4-helium"
+    ).strip()
+    # 主对话是「要发给群里的字」：思考开、档位低（low 比 high 更像个在说话的人）。
+    GEMINI_EFFORT: Final[str] = (
+        os.getenv("GEMINI_EFFORT") or "low"
+    ).strip().lower()
+    # 出境代理，**只给 Google 生成式 API 用**（见 ai_proxy）。网关 / QQ / 网易云 /
+    # 用户发来的图片 URL 一律直连，代码里不再读 HTTPS_PROXY。
+    # 默认用 compose 服务名：容器重建换 IP 也不失效；自建环境设成空串即不用代理。
+    AI_PROXY: Final[str] = (
+        os.getenv("AI_PROXY", "http://proxy:7890") or ""
+    ).strip()
     ANTIGRAVITY_MODEL: Final[str] = os.getenv("ANTIGRAVITY_MODEL") or "gemini-4-hydrogen"
     # minimal / low / medium / high / xhigh；默认 medium，主对话不需要 xhigh
     ANTIGRAVITY_THINKING: Final[str] = (
@@ -149,6 +144,7 @@ class Config:
     ANTIGRAVITY_LOCK_WAIT: Final[int] = int(
         os.getenv("ANTIGRAVITY_LOCK_WAIT") or "30"
     )
+
     # OPTIONAL extra notes appended AFTER the built-in persona. Kiriko's
     # identity and delivery rules live in prompt_builder.PERSONA — that is the
     # single source of truth, and anything here is explicitly subordinate to it
