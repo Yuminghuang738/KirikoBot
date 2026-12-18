@@ -295,9 +295,17 @@ def _seed_group(gid: str) -> None:
 
 def _enabled_tools(disabled: set[str] | None = None) -> list[dict[str, Any]]:
     """Every AI tool minus those whose feature is disabled for this scope.
-    All tool selection now happens in the model via native function calling."""
+    All tool selection now happens in the model via native function calling.
+
+    Also drops tools the current provider cannot serve (see
+    `ai_capabilities.TOOL_CAPABILITY`): a tool the model can see is a tool it
+    will call, and a money query against the wrong backend answers with
+    another vendor's real balance.
+    """
     banned = disabled_tool_names(disabled or set())
-    return [t for t in tools_def.ai_tools() if t["function"]["name"] not in banned]
+    return ai_capabilities.filter_tools(
+        [t for t in tools_def.ai_tools() if t["function"]["name"] not in banned]
+    )
 
 
 def _tool_chain_json(tool_calls: Any) -> str:
