@@ -58,6 +58,17 @@ class Config:
     # thinking: disabled explicitly and are unaffected by this setting.
     DEEPSEEK_REASONING_EFFORT: Final[str] = os.getenv("DEEPSEEK_REASONING_EFFORT") or "low"
 
+    # ── Provider-neutral 协议标准名 ───────────────────
+    # 业务层（ai_server / judge / profile / metrics）只读这四个，不再认厂商名。
+    # 新变量没配时回落到旧 DEEPSEEK_*，线上 .env 一个字都不用改；换成任何
+    # OpenAI 兼容厂商只是改 .env，不用改代码。
+    AI_BASE_URL: Final[str] = (os.getenv("AI_BASE_URL") or DEEPSEEK_API).strip()
+    AI_API_KEY: Final[str | None] = (os.getenv("AI_API_KEY") or DEEPSEEK_TOKEN) or None
+    AI_MODEL: Final[str] = os.getenv("AI_MODEL") or DEEPSEEK_MODEL
+    AI_REASONING_EFFORT: Final[str] = (
+        os.getenv("AI_REASONING_EFFORT") or DEEPSEEK_REASONING_EFFORT
+    )
+
     # ── AI provider ───────────────────────────────────
     # 调用层可切两个后端：deepseek（默认，OpenAI 兼容 HTTP）和 antigravity
     # （Google Antigravity SDK，本地 localharness 子进程）。默认不切，便于灰度
@@ -221,7 +232,9 @@ class Config:
             "ROBOT_QQ": cls.ROBOT_QQ,
             "ONEBOT_API": cls.ONEBOT_API,
             "ONEBOT_TOKEN": cls.ONEBOT_TOKEN,
-            "DEEPSEEK_TOKEN": cls.DEEPSEEK_TOKEN,
+            # AI_API_KEY 是 AI_API_KEY → DEEPSEEK_TOKEN 的合并结果：两个名字
+            # 配其中一个都算配好了，切换变量名时不会把服务卡在启动。
+            "AI_API_KEY（或 DEEPSEEK_TOKEN）": cls.AI_API_KEY,
         }
         missing = [k for k, v in required.items() if not v]
         if missing:
