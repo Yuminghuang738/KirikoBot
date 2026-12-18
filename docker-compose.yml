@@ -94,7 +94,8 @@ services:
   # 节点凭证在宿主机的 ./proxy 目录里（config.yaml / nodes.yaml），**不进 git**；
   # 这里只写宿主机相对路径。不 publish 任何端口：只在 compose 网络内可达。
   proxy:
-    image: metacubex/mihomo:latest
+    # 钉 digest，不用 :latest——生产机上跑浮动 tag 的代理内核，哪次 pull 都可能换行为
+    image: metacubex/mihomo@sha256:7f176a7a6d3f7b6a96aef3c3c811962c58e95e2508f30f6d5fc4a1d9f5936c40
     command: ["-d", "/data", "-f", "/data/config.yaml"]
     volumes:
       - ./proxy:/data

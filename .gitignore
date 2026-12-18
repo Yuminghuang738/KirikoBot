@@ -129,3 +129,14 @@ eval/out/
 .temp_ip
 temp_*.py
 docker-compose-new.yml
+
+# ====================
+# 出站代理的节点凭证
+# ====================
+# mihomo 的配置与节点只存在于服务器 /root/kirikobot/proxy/，绝不进仓库。
+# 这里不是"没人 add 所以安全"，而是显式挡住：`proxy/` 是主防护，
+# 下面三条兜住被单独拷出来、脱离了 proxy/ 目录的情况。
+proxy/
+*.b64
+nodes.*
+raw.yaml
