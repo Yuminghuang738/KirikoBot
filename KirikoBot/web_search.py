@@ -77,21 +77,21 @@ class WebSearch:
 
     # ── 地址与鉴权 ───────────────────────────────────────
 
-    # 搜索的默认落点：固定 DeepSeek，**不跟 AI_BASE_URL 走**。
-    # 对话地址和搜索地址是两件事——换了一家对话后端，不代表它也有
-    # `/v1/tools/search`。跟着 AI_BASE_URL 走会静默打到一个不存在的接口，
-    # 表面有回复、实际搜的是别家，比直接报错更难查。自建 DeepSeek 镜像的人
-    # 显式配 SEARCH_API_URL 即可。
+    # 搜索是 DeepSeek 原生接口，**不跟随对话层 provider**。
+    # 地址来源只有三个：SEARCH_API_URL（显式）→ 旧 DEEPSEEK_API（可能指向
+    # 反代）→ 官方地址。AI_BASE_URL 不在链里：换了一家对话后端，不代表人家
+    # 也有 `/v1/tools/search`，跟着走会静默打到不存在的接口。
     DEFAULT_BASE = "https://api.deepseek.com"
 
     @staticmethod
     def _base_url() -> str:
-        """API 根地址：只认 SEARCH_API_URL，留空就用固定的 DeepSeek。
+        """API 根地址：SEARCH_API_URL → 旧 DEEPSEEK_API → 官方地址。
 
         .env 里通常写的是完整的 chat/completions 地址，这里把它剥成根，
         这样换自建代理/网关时只需要改一个变量。
         """
-        api = (Config.SEARCH_API_URL or WebSearch.DEFAULT_BASE).strip()
+        api = (Config.SEARCH_API_URL or Config.LEGACY_DEEPSEEK_API
+               or WebSearch.DEFAULT_BASE).strip()
         # 长的先剥："/chat/completions" 是 "/v1/chat/completions" 的后缀，
         # 顺序反了会只剥掉后半截，留下 "/v1"，拼出来变成 /v1/v1/tools/search
         for suffix in ("/v1/chat/completions", "/chat/completions"):

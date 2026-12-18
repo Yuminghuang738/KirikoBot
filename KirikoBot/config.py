@@ -8,6 +8,19 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+def _service_key(explicit: str | None, *, url_configured: bool) -> str | None:
+    """搜索/余额这类「DeepSeek 原生接口」的密钥回退。
+
+    AI_API_KEY 只在地址被显式配置时才参与：它属于对话网关，拿它去打默认的
+    DeepSeek 地址只会 401。地址是默认值时就只能靠专门的 key 或 DEEPSEEK_TOKEN。
+    """
+    return (
+        explicit
+        or os.getenv("DEEPSEEK_TOKEN")
+        or (os.getenv("AI_API_KEY") if url_configured else None)
+    )
+
+
 class Config:
     ROBOT_QQ: Final[str | None] = os.getenv("ROBOT_QQ")
     ONEBOT_API: Final[str | None] = os.getenv("ONEBOT_API")
@@ -76,25 +89,26 @@ class Config:
         or "low"
     )
 
-    # ── 联网搜索（可选独立配置）──────────────────────
-    # 默认沿用 DeepSeek 的搜索接口；SEARCH_API_URL 单独配了就优先用。这样哪天
-    # 对话层换成别家（通义 / 月之暗面 / 智谱），搜索不会跟着一起坏。
-    # 密钥回退链：SEARCH_API_KEY → DEEPSEEK_TOKEN → AI_API_KEY。
+    # ── 联网搜索 / 余额：DeepSeek 原生接口，不跟随对话层 provider ──
+    # 搜索和余额都不是 OpenAI 协议的一部分，换一家对话后端不代表人家也有
+    # `/v1/tools/search` 和 `/user/balance`。所以地址只认这三个来源，**永远
+    # 不看 AI_BASE_URL**：
+    #   SEARCH_API_URL（显式）→ 旧 DEEPSEEK_API（可能指向反代）→ 官方地址
+    # 旧的 DEEPSEEK_API 单独读环境变量，不读 ① 之后那个 AI_BASE_URL 别名，
+    # 否则「不跟随对话层」这句话就是假的。
     SEARCH_API_URL: Final[str] = (os.getenv("SEARCH_API_URL") or "").strip()
-    SEARCH_API_KEY: Final[str | None] = (
-        os.getenv("SEARCH_API_KEY")
-        or os.getenv("DEEPSEEK_TOKEN")
-        or os.getenv("AI_API_KEY")
+    BALANCE_API_URL: Final[str] = (os.getenv("BALANCE_API_URL") or "").strip()
+    LEGACY_DEEPSEEK_API: Final[str] = (os.getenv("DEEPSEEK_API") or "").strip()
+    BALANCE_DEFAULT_URL: Final[str] = "https://api.deepseek.com/user/balance"
+
+    # 密钥规则：AI_API_KEY 是**网关**的钥匙，只有在地址被显式配置时才允许
+    # 参与回退——否则会拿新网关的 key 去打 DeepSeek 的接口，得到 401。
+    # 地址用默认值时，key 只能是 SEARCH/BALANCE_API_KEY 或 DEEPSEEK_TOKEN。
+    SEARCH_API_KEY: Final[str | None] = _service_key(
+        os.getenv("SEARCH_API_KEY"), url_configured=bool(SEARCH_API_URL)
     )
-    # 余额查询同理：换别家时余额接口通常不一样，独立配一个地址就不必改代码。
-    # 密钥回退链同上。
-    BALANCE_API_URL: Final[str] = (
-        os.getenv("BALANCE_API_URL") or "https://api.deepseek.com/user/balance"
-    ).strip()
-    BALANCE_API_KEY: Final[str | None] = (
-        os.getenv("BALANCE_API_KEY")
-        or os.getenv("DEEPSEEK_TOKEN")
-        or os.getenv("AI_API_KEY")
+    BALANCE_API_KEY: Final[str | None] = _service_key(
+        os.getenv("BALANCE_API_KEY"), url_configured=bool(BALANCE_API_URL)
     )
 
     # ── 旧变量名（deprecated，只读别名）────────────────

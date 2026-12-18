@@ -326,3 +326,45 @@ def test_balance_uses_its_own_endpoint(monkeypatch):
 
     assert captured["url"] == "https://gw.example/balance"
     assert captured["auth"] == "Bearer balance-key"
+
+
+def test_balance_does_not_follow_the_chat_endpoint(monkeypatch):
+    """`AI_BASE_URL` 指到别家时，余额仍打 DeepSeek 的地址。"""
+    monkeypatch.setattr(Config, "BALANCE_API_URL", "", raising=False)
+    monkeypatch.setattr(Config, "LEGACY_DEEPSEEK_API", "", raising=False)
+    monkeypatch.setattr(Config, "AI_BASE_URL", "https://other.example/v1/chat/completions",
+                        raising=False)
+    assert BalanceService.balance_url() == "https://api.deepseek.com/user/balance"
+
+
+def test_balance_follows_the_legacy_deepseek_endpoint(monkeypatch):
+    monkeypatch.setattr(Config, "BALANCE_API_URL", "", raising=False)
+    monkeypatch.setattr(Config, "LEGACY_DEEPSEEK_API", "https://mirror.example/chat/completions",
+                        raising=False)
+    assert BalanceService.balance_url() == "https://mirror.example/user/balance"
+
+
+def test_balance_explicit_url_wins(monkeypatch):
+    monkeypatch.setattr(Config, "BALANCE_API_URL", "https://gw.example/balance", raising=False)
+    monkeypatch.setattr(Config, "LEGACY_DEEPSEEK_API", "https://mirror.example/chat/completions",
+                        raising=False)
+    assert BalanceService.balance_url() == "https://gw.example/balance"
+
+
+@pytest.mark.parametrize("explicit, url_configured, ai_key, ds_token, expected", [
+    ("explicit-wins", True, "gw-key", "ds-token", "explicit-wins"),
+    (None, True, "gw-key", None, "gw-key"),
+    (None, False, "gw-key", None, None),
+    (None, False, None, "ds-token", "ds-token"),
+])
+def test_service_key_fallback(monkeypatch, explicit, url_configured, ai_key, ds_token, expected):
+    """AI_API_KEY 只在地址被显式配置时才参与回退，否则 401。"""
+    import config as config_mod
+
+    monkeypatch.setenv("DEEPSEEK_TOKEN", ds_token or "")
+    if ai_key:
+        monkeypatch.setenv("AI_API_KEY", ai_key)
+    else:
+        monkeypatch.delenv("AI_API_KEY", raising=False)
+
+    assert config_mod._service_key(explicit, url_configured=url_configured) == expected

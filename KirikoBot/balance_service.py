@@ -16,6 +16,24 @@ class BalanceService:
     TIMEOUT = 10
 
     @staticmethod
+    def balance_url() -> str:
+        """余额地址：BALANCE_API_URL → 旧 DEEPSEEK_API 推出的根 → 默认地址。
+
+        和搜索一样，**不跟随 AI_BASE_URL**：余额接口不是 OpenAI 协议的一部分，
+        换对话后端不代表人家也有 `/user/balance`。
+        """
+        if Config.BALANCE_API_URL:
+            return Config.BALANCE_API_URL
+        legacy = (Config.LEGACY_DEEPSEEK_API or "").strip()
+        if legacy:
+            for suffix in ("/v1/chat/completions", "/chat/completions"):
+                if legacy.endswith(suffix):
+                    legacy = legacy[: -len(suffix)]
+                    break
+            return legacy.rstrip("/") + "/user/balance"
+        return Config.BALANCE_DEFAULT_URL
+
+    @staticmethod
     def _create_session() -> requests.Session:
         session = requests.Session()
         from requests.adapters import HTTPAdapter, Retry
@@ -39,7 +57,7 @@ class BalanceService:
         session = self._create_session()
         try:
             r = session.get(
-                Config.BALANCE_API_URL,
+                BalanceService.balance_url(),
                 headers=headers,
                 timeout=self.TIMEOUT,
             )

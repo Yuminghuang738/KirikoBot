@@ -288,15 +288,30 @@ class TestSynthesisSpeed:
 
 
     def test_search_does_not_follow_the_chat_endpoint(self, monkeypatch):
-        """`AI_BASE_URL` 指到别家时，搜索仍打 DeepSeek 的地址。
+        """`AI_BASE_URL` 指到别家时，搜索仍打 DeepSeek。
 
         对话地址和搜索地址是两件事：换一家对话后端不代表它也有
-        `/v1/tools/search`。跟着走会静默打到不存在的接口，表面有回复、
-        实际搜的是别家——正是这个 PR 要消灭的失败模式。
+        `/v1/tools/search`。跟着走会静默打到不存在的接口——正是本 PR 要消灭的
+        失败模式。
         """
         monkeypatch.setattr(web_search.Config, "SEARCH_API_URL", "", raising=False)
+        monkeypatch.setattr(web_search.Config, "LEGACY_DEEPSEEK_API", "", raising=False)
         monkeypatch.setattr(
             web_search.Config, "AI_BASE_URL",
             "https://other-vendor.example/v1/chat/completions", raising=False,
         )
         assert WebSearch.search_url() == "https://api.deepseek.com/v1/tools/search"
+
+    def test_search_follows_the_legacy_deepseek_endpoint(self, monkeypatch):
+        """旧的 DEEPSEEK_API 指向反代时，搜索跟着反代走（保持现有能力）。"""
+        monkeypatch.setattr(web_search.Config, "SEARCH_API_URL", "", raising=False)
+        monkeypatch.setattr(
+            web_search.Config, "LEGACY_DEEPSEEK_API",
+            "https://my-mirror.example/v1/chat/completions", raising=False,
+        )
+        assert WebSearch.search_url() == "https://my-mirror.example/v1/tools/search"
+
+    def test_gateway_key_is_not_used_against_the_default_search_endpoint(self, monkeypatch):
+        """地址是默认值时，不许拿网关的 key 去打 DeepSeek（会 401）。"""
+        monkeypatch.setattr(web_search.Config, "SEARCH_API_KEY", None, raising=False)
+        assert WebSearch._token() is None
