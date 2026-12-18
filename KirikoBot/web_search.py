@@ -77,14 +77,21 @@ class WebSearch:
 
     # ── 地址与鉴权 ───────────────────────────────────────
 
+    # 搜索是 DeepSeek 原生接口，**地址只认自己的配置**。
+    # `AI_BASE_URL` 和旧的 `DEEPSEEK_API` 都不在链里：前者换了 provider 就不对，
+    # 后者在迁移时通常已经被改成了新网关的地址——两个都会拼出别家的
+    # `/v1/tools/search`（Gemini 就是 `/v1beta/openai/v1/tools/search`，404）。
+    # 自建搜索网关的人配 `SEARCH_API_URL`。
+    DEFAULT_BASE = "https://api.deepseek.com"
+
     @staticmethod
     def _base_url() -> str:
-        """从 DEEPSEEK_API 推出 API 根地址。
+        """API 根地址：只认 SEARCH_API_URL，留空就是官方地址。
 
         .env 里通常写的是完整的 chat/completions 地址，这里把它剥成根，
-        这样换自建代理/网关时只需要改一个变量。
+        这样自建搜索网关时只需要改一个变量。
         """
-        api = (Config.DEEPSEEK_API or "https://api.deepseek.com").strip()
+        api = (Config.SEARCH_API_URL or WebSearch.DEFAULT_BASE).strip()
         # 长的先剥："/chat/completions" 是 "/v1/chat/completions" 的后缀，
         # 顺序反了会只剥掉后半截，留下 "/v1"，拼出来变成 /v1/v1/tools/search
         for suffix in ("/v1/chat/completions", "/chat/completions"):
@@ -99,7 +106,7 @@ class WebSearch:
 
     @staticmethod
     def _token() -> str | None:
-        token = (Config.DEEPSEEK_TOKEN or "").strip()
+        token = (Config.SEARCH_API_KEY or "").strip()
         return token or None
 
     # ── 对外接口 ─────────────────────────────────────────
@@ -143,7 +150,7 @@ class WebSearch:
         token = self._token()
         if not token:
             self.last_reason = "auth"
-            logger.warning("联网搜索没有配置 DEEPSEEK_TOKEN")
+            logger.warning("联网搜索没有配置 SEARCH_API_KEY / DEEPSEEK_TOKEN")
             return []
 
         # 不取正文（need_content=False），只用 summary：summary 本来就是给模型读的

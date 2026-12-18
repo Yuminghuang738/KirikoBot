@@ -2,12 +2,14 @@
 
 这一组针对三种真实事故：
 - 开关开着但没装 SDK / 没 key，请求走 deepseek，能力却算成 antigravity →
-  DeepSeek 漏传 `thinking` 默认 high effort（变贵）、reasoning_content 不回传
+  漏发 reasoning_effort 会落回默认高档（变贵）、reasoning_content 不回传
   （思考开启时 400）；
 - 未知 provider 名落到保守档，不能让业务以为它有余额 / 工具能力；
 - 启动那行必须说「实际在跑的那个」，不是把开关名当结果打印。
 """
 from __future__ import annotations
+
+import pytest
 
 import ai_capabilities
 import ai_server
@@ -27,7 +29,7 @@ def test_deepseek_is_the_default_capability_set(monkeypatch):
 
     caps = ai_capabilities.current()
     assert caps.name == "deepseek"
-    assert caps.supports_thinking_toggle is True
+    assert caps.reasoning_off_value == "none"
     assert caps.supports_reasoning_effort is True
     assert caps.supports_reasoning_passthrough is True
     assert caps.supports_balance is True
@@ -39,8 +41,8 @@ def test_antigravity_capability_set_when_it_really_runs(monkeypatch):
 
     caps = ai_capabilities.current()
     assert caps.name == "antigravity"
-    # SDK 自己管思考档，不发 HTTP 的 thinking / reasoning_effort；没有余额接口
-    assert caps.supports_thinking_toggle is False
+    # SDK 自己管思考档，不走 HTTP 的 reasoning_effort；没有余额接口
+    assert caps.reasoning_off_value is None
     assert caps.supports_reasoning_effort is False
     assert caps.supports_reasoning_passthrough is False
     assert caps.supports_balance is False
@@ -48,14 +50,15 @@ def test_antigravity_capability_set_when_it_really_runs(monkeypatch):
 
 def test_antigravity_switch_without_sdk_falls_back_to_deepseek_caps(monkeypatch):
     """Aya ①：开关是 antigravity 但没 key/SDK，请求实际走 deepseek，
-    能力必须算 deepseek —— 否则 thinking 漏发变贵、reasoning 不回传 400。"""
+    能力必须算 deepseek —— 否则漏发 reasoning_effort 会默认高档变贵、
+    不回传 reasoning_content 会 400。"""
     monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
     monkeypatch.setattr(Config, "GEMINI_API_KEY", "")
     _fake_available(monkeypatch, False)
 
     caps = ai_capabilities.current()
     assert caps.name == "deepseek"
-    assert caps.supports_thinking_toggle is True
+    assert caps.reasoning_off_value == "none"
 
 
 def test_unknown_provider_falls_back_to_deepseek(monkeypatch):
@@ -66,7 +69,7 @@ def test_unknown_provider_falls_back_to_deepseek(monkeypatch):
     assert ai_capabilities.current().name == "deepseek"
 
 
-# ── 真正的 payload：降级时 thinking 不能丢 ────────────────
+# ── 真正的 payload：降级时「关思考」不能丢 ────────────────
 
 class _Resp:
     def raise_for_status(self):
@@ -76,7 +79,7 @@ class _Resp:
         return {"choices": [{"message": {"content": "ok"}}]}
 
 
-def test_fallback_still_sends_thinking_field(monkeypatch):
+def test_fallback_still_disables_reasoning(monkeypatch):
     monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
     monkeypatch.setattr(Config, "GEMINI_API_KEY", "")
     _fake_available(monkeypatch, False)
@@ -92,12 +95,13 @@ def test_fallback_still_sends_thinking_field(monkeypatch):
     monkeypatch.setattr(ai_server.ai_metrics, "record", lambda **kw: None)
 
     assert ai_server.quick_chat("sys", "user", thinking=True) == "ok"
-    # 走的是 HTTP 那条路，DeepSeek 需要 thinking 开关，漏了会默认 high effort
-    assert seen["payload"]["thinking"] == {"type": "enabled"}
+    # 走的是 HTTP 那条路：能力算成 antigravity 的话这里一个参数都不会有，
+    # DeepSeek 就会按默认 high 档跑——静默变贵。
+    assert "thinking" not in seen["payload"]
     assert seen["payload"]["reasoning_effort"] == Config.AI_REASONING_EFFORT
 
 
-def test_antigravity_path_sends_no_thinking_field(monkeypatch):
+def test_antigravity_path_sends_no_http_reasoning_field(monkeypatch):
     monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
     _fake_available(monkeypatch, True)
     monkeypatch.setattr(ai_server.ai_metrics, "record", lambda **kw: None)
@@ -111,7 +115,7 @@ def test_antigravity_path_sends_no_thinking_field(monkeypatch):
     monkeypatch.setattr(antigravity_provider, "quick_chat", fake_quick_chat)
 
     assert ai_server.quick_chat("sys", "user") == "sdk"
-    # SDK 侧不拼 HTTP payload，thinking 由 ANTIGRAVITY_THINKING 决定
+    # SDK 侧不拼 HTTP payload，思考档由 ANTIGRAVITY_THINKING 决定
     assert "payload" not in seen
 
 
@@ -288,3 +292,181 @@ def test_enabled_tools_keeps_balance_on_the_default_backend(monkeypatch):
 
     names = [t["function"]["name"] for t in main._enabled_tools()]
     assert "check_balance" in names
+
+
+# ── reasoning_param：思考只有 reasoning_effort 一种表达 ────────────
+# DeepSeek 认 "none"（实测等同 thinking:disabled），但 OpenAI 官方认的是
+# minimal，还有些网关两个都不认。所以「关」这个值必须是能力声明，不能硬编码；
+# 声明成 None 时整个字段省略，绝不能发空字符串——错值不会报错，只会静默按
+# 默认档跑，这是换网关时最阴的坑。
+
+def test_reasoning_off_translates_to_the_provider_value():
+    out = ai_capabilities.reasoning_param(False, caps=ai_capabilities.DEEPSEEK)
+    assert out == {"reasoning_effort": "none"}
+
+
+def test_reasoning_on_sends_the_configured_effort(monkeypatch):
+    monkeypatch.setattr(Config, "AI_REASONING_EFFORT", "high")
+    out = ai_capabilities.reasoning_param(True, caps=ai_capabilities.DEEPSEEK)
+    assert out == {"reasoning_effort": "high"}
+
+
+def test_reasoning_on_honours_an_explicit_effort():
+    out = ai_capabilities.reasoning_param(
+        True, effort="max", caps=ai_capabilities.DEEPSEEK)
+    assert out == {"reasoning_effort": "max"}
+
+
+def test_reasoning_off_is_omitted_when_provider_has_no_off_value():
+    caps = ai_capabilities.Capabilities(name="generic", supports_reasoning_effort=True)
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
+    assert ai_capabilities.reasoning_param(True, caps=caps) == {
+        "reasoning_effort": Config.AI_REASONING_EFFORT}
+
+
+def test_reasoning_param_sends_nothing_to_a_provider_without_effort_support():
+    caps = ai_capabilities.ANTIGRAVITY
+    assert ai_capabilities.reasoning_param(True, caps=caps) == {}
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
+
+
+def test_reasoning_off_never_sends_an_empty_string():
+    caps = ai_capabilities.Capabilities(name="x", reasoning_off_value="")
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
+
+
+def test_unknown_provider_never_receives_a_vendor_private_thinking_field(monkeypatch):
+    """切到未知网关时，发出去的 payload 里不能出现 thinking。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "some-gateway")
+    _fake_available(monkeypatch, False)
+    monkeypatch.setattr(ai_server.ai_metrics, "record", lambda **kw: None)
+
+    seen: dict = {}
+
+    def fake_post(url, **kwargs):
+        seen["payload"] = kwargs["json"]
+        return _Resp()
+
+    monkeypatch.setattr(ai_server.requests, "post", fake_post)
+    ai_server.quick_chat("sys", "user", thinking=False)
+
+    assert "thinking" not in seen["payload"]
+
+
+# ── 通用 OpenAI 兼容档 ────────────────────────────────────
+
+def test_openai_tier_is_declared():
+    caps = ai_capabilities.for_provider("openai")
+    assert caps.name == "openai"
+    assert caps.supports_tools is True
+    # 别家的余额接口形态各异，默认不假设支持
+    assert caps.supports_balance is False
+    # 不回传 reasoning_content：严格实现会 400
+    assert caps.supports_reasoning_passthrough is False
+
+
+def test_openai_tier_never_sends_a_reasoning_off_value():
+    """不认 `"none"` 的网关什么都不发——发错值只会静默按默认档跑。"""
+    caps = ai_capabilities.for_provider("openai")
+    assert caps.reasoning_off_value is None
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
+
+
+def test_openai_tier_still_sends_an_effort_when_thinking_is_wanted(monkeypatch):
+    monkeypatch.setattr(Config, "AI_REASONING_EFFORT", "medium")
+    caps = ai_capabilities.for_provider("openai")
+    assert ai_capabilities.reasoning_param(True, caps=caps) == {"reasoning_effort": "medium"}
+
+
+def test_switching_to_openai_selects_the_generic_tier(monkeypatch):
+    """Aya 核实测：`AI_PROVIDER=openai` 之前仍解析成 deepseek 的能力集。
+
+    这条**必须走 `current()`**——`for_provider("openai")` 只证明表里有这个档，
+    证明不了取的时候能取到。上一版就是三条全测 `for_provider()`，表里有、
+    装配线上取不到，测试照样绿。
+    """
+    monkeypatch.setattr(Config, "AI_PROVIDER", "openai")
+    _fake_available(monkeypatch, False)
+
+    caps = ai_capabilities.current()
+    assert caps.name == "openai"
+    assert ai_capabilities.active_provider_name() == "openai"
+    assert caps.supports_balance is False
+    # 关思考只能靠「不下发」：别家不认 DeepSeek 的 "none"
+    assert caps.reasoning_off_value is None
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
+
+
+def test_switching_back_to_deepseek_still_uses_the_deepseek_tier(monkeypatch):
+    """控制组：切回 deepseek 不能顺手把能力集留在上一家。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    _fake_available(monkeypatch, False)
+
+    caps = ai_capabilities.current()
+    assert caps.name == "deepseek"
+    assert caps.supports_balance is True
+    assert caps.reasoning_off_value == "none"
+
+
+def test_switching_back_to_deepseek_still_selects_deepseek(monkeypatch):
+    """反向：把开关拨回 deepseek，`current()` 必须回到 DeepSeek 那档。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    _fake_available(monkeypatch, False)
+
+    caps = ai_capabilities.current()
+    assert caps.name == "deepseek"
+    assert caps.supports_balance is True
+    assert caps.reasoning_off_value == "none"
+
+
+# ── openai 档真的被选中，且它没有 DeepSeek 的私有端点 ──────────
+
+def test_openai_switch_is_actually_selected(monkeypatch):
+    """Aya 的复议点：配了 openai 却仍拿到 DeepSeek 的能力集。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "openai")
+    _fake_available(monkeypatch, False)
+
+    caps = ai_capabilities.current()
+    assert caps.name == "openai", "AI_PROVIDER=openai 必须选中注册表里的 openai 档"
+    assert caps.supports_balance is False
+
+
+@pytest.mark.parametrize(
+    "provider, search_key, visible",
+    [
+        # Aya 实跑的第四行：主对话切别家 + 搜索已配 → 必须可见。
+        # 这一行最要命：用户切了主对话，搜索本来配好了却被藏起来，等于白保。
+        ("openai", "sk-search", True),
+        ("openai", None, False),
+        ("deepseek", "sk-search", True),
+        # 反过来也不能白给：provider 支持搜索，但搜索服务没配 key，照样藏。
+        ("deepseek", None, False),
+    ],
+)
+def test_search_visibility_follows_the_search_config_not_the_provider(
+    monkeypatch, provider, search_key, visible
+):
+    """搜索的可见性问「搜索配好了吗」，不问「对话后端是哪家」。
+
+    `web_search` 打的是 DeepSeek 的 `/v1/tools/search`，地址和密钥都是独立配置
+    的，跟主对话的 provider 无关。挂在能力位上时，切 Gemini 就会把配好的搜索
+    一起藏掉（Aya 四行表里的第一行）。
+    """
+    monkeypatch.setattr(Config, "AI_PROVIDER", provider)
+    monkeypatch.setattr(Config, "SEARCH_API_KEY", search_key)
+    _fake_available(monkeypatch, False)
+
+    names = [t["function"]["name"] for t in ai_capabilities.filter_tools(
+        [_tool("web_search"), _tool("tarot")]
+    )]
+    assert ("web_search" in names) is visible
+
+
+def test_balance_visibility_still_follows_the_provider(monkeypatch):
+    """两个闸门是独立的：搜索看配置，余额看后端，不能互相带过去。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "openai")
+    monkeypatch.setattr(Config, "SEARCH_API_KEY", "sk-search")
+    _fake_available(monkeypatch, False)
+
+    assert ai_capabilities.tool_allowed("web_search") is True
+    assert ai_capabilities.tool_allowed("check_balance") is False

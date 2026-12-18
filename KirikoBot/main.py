@@ -238,8 +238,9 @@ def _load_history(uid: str, gid: str | None) -> list[dict[str, Any]]:
 
 def _save_turn(uid: str, gid: str | None, user_msg: str, ai_text: str,
                reasoning: str = "", tool_chain: str = "",
-               handled: bool = False) -> None:
-    save_turn(db, uid, gid, user_msg, ai_text, reasoning, tool_chain, handled)
+               handled: bool = False, provider: str = "", model: str = "") -> None:
+    save_turn(db, uid, gid, user_msg, ai_text, reasoning, tool_chain, handled,
+              provider=provider, model=model)
 
 
 def _memory_context(robot: Any) -> tuple[list[dict[str, Any]], str, bool]:
@@ -833,7 +834,10 @@ def main_logic(robot: RobotServer) -> None:
                    tool_chain=_tool_chain_json(tool_calls or provider_calls),
                    # A self-contained tool replied on its own, so this turn is
                    # answered even though final_text stayed empty.
-                   handled=handled)
+                   handled=handled,
+                   # 这一轮实际是谁说的：回落时 explain_self 要靠它解释原因
+                   provider=ai_capabilities.active_provider_name(),
+                   model=getattr(ai, "model_type", "") or "")
         _schedule_memory_summary(executor, robot, memory_on)
         if final_text:
             robot.reply_chunked(final_text)

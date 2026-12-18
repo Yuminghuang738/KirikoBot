@@ -8,6 +8,19 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+def _service_key(explicit: str | None, *, url_configured: bool) -> str | None:
+    """搜索/余额这类「DeepSeek 原生接口」的密钥回退。
+
+    AI_API_KEY 只在地址被显式配置时才参与：它属于对话网关，拿它去打默认的
+    DeepSeek 地址只会 401。地址是默认值时就只能靠专门的 key 或 DEEPSEEK_TOKEN。
+    """
+    return (
+        explicit
+        or os.getenv("DEEPSEEK_TOKEN")
+        or (os.getenv("AI_API_KEY") if url_configured else None)
+    )
+
+
 class Config:
     ROBOT_QQ: Final[str | None] = os.getenv("ROBOT_QQ")
     ONEBOT_API: Final[str | None] = os.getenv("ONEBOT_API")
@@ -65,16 +78,52 @@ class Config:
         or "deepseek-flash"
     )
     # 思考档位（low / high / max），只在「这一轮确实要思考」时下发。
-    # 它是档位不是开关：思不思考由 provider 的 thinking 开关决定
-    # （见 ai_capabilities.supports_thinking_toggle）。所以这个值只管主对话
-    # 的档位，vision / judge / profile / summary 一律显式关思考，与它无关。
-    # 反过来：后端没有 thinking 开关时，客户端只能不下发思考参数、落到服务端
-    # 自己的默认档，这一点从这里保证不了，只能靠能力位显式声明。
+    # 它是档位不是开关：关思考由 ai_capabilities.reasoning_off_value 表达
+    # （DeepSeek 是 "none"），所以这个值只管主对话的档位，vision / judge /
+    # profile / summary 一律显式关思考，与它无关。
+    # 反过来：后端不认 reasoning_effort、或者没有可靠的关闭值时，客户端只能
+    # 不下发该字段、落到服务端默认档——这一点只能靠能力位声明，配不动。
     AI_REASONING_EFFORT: Final[str] = (
         (os.getenv("AI_REASONING_EFFORT") or "").strip()
         or os.getenv("DEEPSEEK_REASONING_EFFORT")
         or "low"
     )
+
+    # ── 联网搜索 / 余额：DeepSeek 原生接口，地址只认自己 ──
+    # 搜索和余额都不是 OpenAI 协议的一部分，换一家对话后端不代表人家也有
+    # `/v1/tools/search` 和 `/user/balance`。所以地址**只认显式配置**，留空就用
+    # 官方地址；`AI_BASE_URL` 和旧的 `DEEPSEEK_API` 都不参与——后者在迁移时通常
+    # 已经被改成新网关的地址，跟着走会拼出不存在的路径（Gemini 实测 404）。
+    SEARCH_API_URL: Final[str] = (os.getenv("SEARCH_API_URL") or "").strip()
+    BALANCE_API_URL: Final[str] = (os.getenv("BALANCE_API_URL") or "").strip()
+    BALANCE_DEFAULT_URL: Final[str] = "https://api.deepseek.com/user/balance"
+
+    # 密钥规则：AI_API_KEY 是**网关**的钥匙，只有在地址被显式配置时才允许
+    # 参与回退——否则会拿新网关的 key 去打 DeepSeek 的接口，得到 401。
+    # 地址用默认值时，key 只能是 SEARCH/BALANCE_API_KEY 或 DEEPSEEK_TOKEN。
+    SEARCH_API_KEY: Final[str | None] = _service_key(
+        os.getenv("SEARCH_API_KEY"), url_configured=bool(SEARCH_API_URL)
+    )
+    BALANCE_API_KEY: Final[str | None] = _service_key(
+        os.getenv("BALANCE_API_KEY"), url_configured=bool(BALANCE_API_URL)
+    )
+
+    @classmethod
+    def search_configured(cls) -> bool:
+        """联网搜索能不能用：只看搜索服务自己配没配密钥。
+
+        **和 `AI_PROVIDER` 无关。** 搜索打的是 DeepSeek 的 `/v1/tools/search`，
+        地址由 `SEARCH_API_URL` 决定、密钥由 `SEARCH_API_KEY` / `DEEPSEEK_TOKEN`
+        决定，主对话跑在哪家后端后面都不影响它——这正是「主对话切 Gemini、
+        搜索仍打 DeepSeek」这个组合成立的前提。
+
+        工具的可见性挂在这里，不是挂 provider 的能力位：挂在能力位上，
+        用户把主对话切到别家网关之后，配好的搜索会被一起藏起来。
+
+        没 key 就没有可用结果（`web_search._search` 直接按 auth 失败返回），
+        所以「配好」= 有 key；地址有官方默认值，不需要额外判断。
+        """
+        return bool(str(cls.SEARCH_API_KEY or "").strip())
 
     # ── 旧变量名（deprecated，只读别名）────────────────
     # 值永远等于上面四项。留着的唯一原因是仓库里还有调用方没迁完
