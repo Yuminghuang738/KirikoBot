@@ -38,6 +38,19 @@ cd /root/kirikobot/KirikoBot
 python3 -m pytest tests/test_antigravity_sdk_smoke.py -q
 ```
 
+## 2.5 普通代码部署用 `restart` 就够
+
+只更新代码、`.env` 一个字没改时，**不要**对生产容器做 `--force-recreate`：
+
+```bash
+scripts/deploy.sh            # rsync + docker compose restart my-robot
+```
+
+容器环境在创建时就把 `.env` 读进去了，代码是同步进去的，`restart` 足够生效。
+只有**改了 `.env`**（换 provider、换 key、改模型名）才需要 `up -d --force-recreate`，
+因为 `restart` 不会重读 `env_file`。多做的重建除了多一次停机，还会把
+`docker exec` 临时装的 SDK 一起丢掉。
+
 ## 3. 环境变量
 
 改 `/root/kirikobot/KirikoBot/.env`（compose 的 `env_file` 指向 `./KirikoBot/.env`，
@@ -111,12 +124,26 @@ deepseek」。`restart` 不会丢刚装的包（容器没重建），所以这�
 3. **调用记录带上了 provider**：
 
    ```bash
-   docker exec kirikobot sqlite3 /app/robot.db \
-     "SELECT provider, model, COUNT(*) FROM ai_calls
-      WHERE created_at > datetime('now','-10 minutes') GROUP BY 1,2;"
+   docker exec kirikobot python3 -c "
+   import sqlite3
+   c = sqlite3.connect('/app/robot.db')
+   for row in c.execute('''select provider, model, count(*)
+                           from ai_calls
+                           where timestamp > datetime('now','localtime','-10 minutes')
+                           group by 1,2'''):
+       print(row)
+   "
    ```
 
    期望能看到 `antigravity` 行；如果全是 `deepseek` 或空，说明还在回落。
+
+   这条命令早先踩过三个坑，都改在这里了：
+
+   - 列名是 `timestamp`，不是 `created_at`；
+   - `timestamp` 存的是**本地时间**（`datetime('now','localtime')`），窗口必须带
+     `'localtime'`，否则 `datetime('now')` 是 UTC，8 小时前的记录会被算成「刚刚」；
+   - 容器里**没有 `sqlite3` 可执行文件**（只有 python3 的 sqlite3 模块），所以走
+     `python3 -c`。
 
 ## 5. 回落时的表现
 
