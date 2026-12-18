@@ -598,7 +598,14 @@ def vision(image_bytes: bytes, mime_type: str, prompt: str,
 
 
 def provider_label() -> str:
-    """metrics 里记谁在干活；不可用时也如实标出来。"""
+    """metrics 里记谁在干活；不可用时也如实标出来。
+
+    `openai` 指「开关选了通用 OpenAI 兼容网关」——它不是 antigravity，
+    走的是 HTTP 那条路，但能力集与 DeepSeek 不同，所以要如实报出名字。
+    """
+    configured = str(getattr(Config, "AI_PROVIDER", "deepseek")).strip().lower()
+    if configured == "openai":
+        return "openai"
     if not enabled():
         return "deepseek"
     return "antigravity" if available() else "deepseek"

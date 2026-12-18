@@ -38,6 +38,30 @@ cd /root/kirikobot/KirikoBot
 python3 -m pytest tests/test_antigravity_sdk_smoke.py -q
 ```
 
+## 2.4 通用 OpenAI 兼容网关（`AI_PROVIDER=openai`）
+
+`AI_PROVIDER=openai` 表示「走一条通用的 OpenAI 兼容 HTTP 网关」，能力按保守集算：
+
+| 能力 | deepseek | openai |
+|---|---|---|
+| `thinking` 私有字段 | **不发**（方言已整体删除） | **不发** |
+| `reasoning_effort` | 思考发档位；关思考发 `"none"` | 思考发档位；关思考**省略字段** |
+| 余额接口 | 有 | **无**（`/status.balance=false`，`/api/balance` 回 `supported:false`） |
+| `reasoning_content` 回传 | 回传 | **不回传** |
+
+思考只有一种表达：OpenAI 官方的 `reasoning_effort`。厂商私有的
+`thinking:{"type":...}` 已经整体删除——实测 `reasoning_effort: "none"` 与
+`thinking:{"type":"disabled"}` 行为等价（都不返回 reasoning 内容、token 数相同、
+工具调用照常），留着两条路只会多出要维护的厂商分支。
+
+「关掉思考」的取值由能力位 `reasoning_off_value` 声明：DeepSeek 是 `"none"`
+（真机验过）；通用网关声明 `None`，此时**整个省略**该字段、退回服务端默认档——
+发一个对方不认识的枚举值换来的是 400，不是静默忽略。
+
+另外：名字仍是 `deepseek`、但 `AI_BASE_URL` 指向别家网关时，能力会自动退到
+openai 那套保守集——判断依据是**实际落在哪**，不是开关叫什么。否则
+`check_balance` 会拿 A 家的 key 去查 B 家的余额，面板上就是假数据。
+
 ## 2.5 普通代码部署用 `restart` 就够
 
 只更新代码、`.env` 一个字没改时，**不要**对生产容器做 `--force-recreate`：
