@@ -295,7 +295,6 @@ class TestSynthesisSpeed:
         失败模式。
         """
         monkeypatch.setattr(web_search.Config, "SEARCH_API_URL", "", raising=False)
-        monkeypatch.setattr(web_search.Config, "LEGACY_DEEPSEEK_API", "", raising=False)
         monkeypatch.setattr(
             web_search.Config, "AI_BASE_URL",
             "https://generativelanguage.googleapis.com/v1beta/openai", raising=False,
@@ -305,14 +304,16 @@ class TestSynthesisSpeed:
         # Aya 的复现：绝不能拼成 …/v1beta/openai/v1/tools/search（那个地址不存在）
         assert "v1beta" not in url and "generativelanguage" not in url
 
-    def test_search_follows_the_legacy_deepseek_endpoint(self, monkeypatch):
-        """旧的 DEEPSEEK_API 指向反代时，搜索跟着反代走（保持现有能力）。"""
+    def test_search_ignores_the_legacy_deepseek_env_too(self, monkeypatch):
+        """迁移时旧 `DEEPSEEK_API` 也被改成了新网关地址，同样不能跟。"""
         monkeypatch.setattr(web_search.Config, "SEARCH_API_URL", "", raising=False)
         monkeypatch.setattr(
-            web_search.Config, "LEGACY_DEEPSEEK_API",
-            "https://my-mirror.example/v1/chat/completions", raising=False,
+            web_search.Config, "DEEPSEEK_API",
+            "https://generativelanguage.googleapis.com/v1beta/openai", raising=False,
         )
-        assert WebSearch.search_url() == "https://my-mirror.example/v1/tools/search"
+        url = WebSearch.search_url()
+        assert url == "https://api.deepseek.com/v1/tools/search"
+        assert "v1beta" not in url
 
     def test_gateway_key_is_not_used_against_the_default_search_endpoint(self, monkeypatch):
         """地址是默认值时，不许拿网关的 key 去打 DeepSeek（会 401）。"""

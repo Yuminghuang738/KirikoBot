@@ -331,23 +331,20 @@ def test_balance_uses_its_own_endpoint(monkeypatch):
 def test_balance_does_not_follow_the_chat_endpoint(monkeypatch):
     """`AI_BASE_URL` 指到别家时，余额仍打 DeepSeek 的地址。"""
     monkeypatch.setattr(Config, "BALANCE_API_URL", "", raising=False)
-    monkeypatch.setattr(Config, "LEGACY_DEEPSEEK_API", "", raising=False)
     monkeypatch.setattr(Config, "AI_BASE_URL", "https://other.example/v1/chat/completions",
                         raising=False)
     assert BalanceService.balance_url() == "https://api.deepseek.com/user/balance"
 
 
-def test_balance_follows_the_legacy_deepseek_endpoint(monkeypatch):
+def test_balance_ignores_the_legacy_deepseek_env(monkeypatch):
     monkeypatch.setattr(Config, "BALANCE_API_URL", "", raising=False)
-    monkeypatch.setattr(Config, "LEGACY_DEEPSEEK_API", "https://mirror.example/chat/completions",
+    monkeypatch.setattr(Config, "DEEPSEEK_API", "https://gw.example/v1/chat/completions",
                         raising=False)
-    assert BalanceService.balance_url() == "https://mirror.example/user/balance"
+    assert BalanceService.balance_url() == "https://api.deepseek.com/user/balance"
 
 
 def test_balance_explicit_url_wins(monkeypatch):
     monkeypatch.setattr(Config, "BALANCE_API_URL", "https://gw.example/balance", raising=False)
-    monkeypatch.setattr(Config, "LEGACY_DEEPSEEK_API", "https://mirror.example/chat/completions",
-                        raising=False)
     assert BalanceService.balance_url() == "https://gw.example/balance"
 
 

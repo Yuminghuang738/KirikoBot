@@ -24,13 +24,6 @@ class BalanceService:
         """
         if Config.BALANCE_API_URL:
             return Config.BALANCE_API_URL
-        legacy = (Config.LEGACY_DEEPSEEK_API or "").strip()
-        if legacy:
-            for suffix in ("/v1/chat/completions", "/chat/completions"):
-                if legacy.endswith(suffix):
-                    legacy = legacy[: -len(suffix)]
-                    break
-            return legacy.rstrip("/") + "/user/balance"
         return Config.BALANCE_DEFAULT_URL
 
     @staticmethod

@@ -127,6 +127,9 @@ def current() -> Capabilities:
 # 对话已经跑在另一家上了，等于给用户看假数据。
 TOOL_CAPABILITY: dict[str, str] = {
     "check_balance": "supports_balance",
+    # 搜索是 DeepSeek 私有的 `/v1/tools/search`，走 OpenAI 兼容档的网关没有它。
+    # 声明了能力却不摘工具，模型照样会去调，然后拿到一句「搜索没成」。
+    "web_search": "supports_search",
 }
 
 

@@ -89,16 +89,13 @@ class Config:
         or "low"
     )
 
-    # ── 联网搜索 / 余额：DeepSeek 原生接口，不跟随对话层 provider ──
+    # ── 联网搜索 / 余额：DeepSeek 原生接口，地址只认自己 ──
     # 搜索和余额都不是 OpenAI 协议的一部分，换一家对话后端不代表人家也有
-    # `/v1/tools/search` 和 `/user/balance`。所以地址只认这三个来源，**永远
-    # 不看 AI_BASE_URL**：
-    #   SEARCH_API_URL（显式）→ 旧 DEEPSEEK_API（可能指向反代）→ 官方地址
-    # 旧的 DEEPSEEK_API 单独读环境变量，不读 ① 之后那个 AI_BASE_URL 别名，
-    # 否则「不跟随对话层」这句话就是假的。
+    # `/v1/tools/search` 和 `/user/balance`。所以地址**只认显式配置**，留空就用
+    # 官方地址；`AI_BASE_URL` 和旧的 `DEEPSEEK_API` 都不参与——后者在迁移时通常
+    # 已经被改成新网关的地址，跟着走会拼出不存在的路径（Gemini 实测 404）。
     SEARCH_API_URL: Final[str] = (os.getenv("SEARCH_API_URL") or "").strip()
     BALANCE_API_URL: Final[str] = (os.getenv("BALANCE_API_URL") or "").strip()
-    LEGACY_DEEPSEEK_API: Final[str] = (os.getenv("DEEPSEEK_API") or "").strip()
     BALANCE_DEFAULT_URL: Final[str] = "https://api.deepseek.com/user/balance"
 
     # 密钥规则：AI_API_KEY 是**网关**的钥匙，只有在地址被显式配置时才允许

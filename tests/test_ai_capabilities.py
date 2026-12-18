@@ -380,7 +380,12 @@ def test_openai_tier_still_sends_an_effort_when_thinking_is_wanted(monkeypatch):
 
 
 def test_switching_to_openai_selects_the_generic_tier(monkeypatch):
-    """Aya 核实测：`AI_PROVIDER=openai` 之前仍解析成 deepseek 的能力集。"""
+    """Aya 核实测：`AI_PROVIDER=openai` 之前仍解析成 deepseek 的能力集。
+
+    这条**必须走 `current()`**——`for_provider("openai")` 只证明表里有这个档，
+    证明不了取的时候能取到。上一版就是三条全测 `for_provider()`，表里有、
+    装配线上取不到，测试照样绿。
+    """
     monkeypatch.setattr(Config, "AI_PROVIDER", "openai")
     _fake_available(monkeypatch, False)
 
@@ -389,3 +394,63 @@ def test_switching_to_openai_selects_the_generic_tier(monkeypatch):
     assert ai_capabilities.active_provider_name() == "openai"
     assert caps.supports_balance is False
     assert caps.supports_search is False
+    # 关思考只能靠「不下发」：别家不认 DeepSeek 的 "none"
+    assert caps.reasoning_off_value is None
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
+
+
+def test_switching_back_to_deepseek_still_uses_the_deepseek_tier(monkeypatch):
+    """控制组：切回 deepseek 不能顺手把能力集留在上一家。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    _fake_available(monkeypatch, False)
+
+    caps = ai_capabilities.current()
+    assert caps.name == "deepseek"
+    assert caps.supports_balance is True
+    assert caps.reasoning_off_value == "none"
+    # 关思考时不能发 DeepSeek 的 "none"：通用档没有可靠关闭值
+    assert caps.reasoning_off_value is None
+
+
+def test_switching_back_to_deepseek_still_selects_deepseek(monkeypatch):
+    """反向：把开关拨回 deepseek，`current()` 必须回到 DeepSeek 那档。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    _fake_available(monkeypatch, False)
+
+    caps = ai_capabilities.current()
+    assert caps.name == "deepseek"
+    assert caps.supports_balance is True
+    assert caps.reasoning_off_value == "none"
+
+
+# ── openai 档真的被选中，且它没有 DeepSeek 的私有端点 ──────────
+
+def test_openai_switch_is_actually_selected(monkeypatch):
+    """Aya 的复议点：配了 openai 却仍拿到 DeepSeek 的能力集。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "openai")
+    _fake_available(monkeypatch, False)
+
+    caps = ai_capabilities.current()
+    assert caps.name == "openai", "AI_PROVIDER=openai 必须选中注册表里的 openai 档"
+    assert caps.supports_search is False, "网关没有 DeepSeek 的 /v1/tools/search"
+    assert caps.supports_balance is False
+
+
+def test_search_tool_is_withheld_from_the_openai_tier(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "openai")
+    _fake_available(monkeypatch, False)
+
+    names = [t["function"]["name"] for t in ai_capabilities.filter_tools(
+        [_tool("web_search"), _tool("tarot"), _tool("check_balance")]
+    )]
+    assert names == ["tarot"]
+
+
+def test_deepseek_keeps_both_private_tools(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    _fake_available(monkeypatch, False)
+
+    names = [t["function"]["name"] for t in ai_capabilities.filter_tools(
+        [_tool("web_search"), _tool("check_balance")]
+    )]
+    assert names == ["web_search", "check_balance"]
