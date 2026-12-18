@@ -247,6 +247,7 @@ def _attribution(ai: Any) -> dict[str, str]:
     """
     provider = str(getattr(ai, "answered_provider", "") or "")
     model = str(getattr(ai, "answered_model", "") or "")
+    fallback = str(getattr(ai, "answered_fallback", "") or "")
     if not provider:
         try:
             provider = ai_capabilities.current().name
@@ -254,14 +255,15 @@ def _attribution(ai: Any) -> dict[str, str]:
             provider = ""
     if not model:
         model = str(getattr(ai, "model_type", "") or "")
-    return {"provider": provider, "model": model}
+    return {"provider": provider, "model": model, "fallback": fallback}
 
 
 def _save_turn(uid: str, gid: str | None, user_msg: str, ai_text: str,
                reasoning: str = "", tool_chain: str = "",
-               handled: bool = False, provider: str = "", model: str = "") -> None:
+               handled: bool = False, provider: str = "", model: str = "",
+               fallback: str = "") -> None:
     save_turn(db, uid, gid, user_msg, ai_text, reasoning, tool_chain, handled,
-              provider=provider, model=model)
+              provider=provider, model=model, fallback=fallback)
 
 
 def _memory_context(robot: Any) -> tuple[list[dict[str, Any]], str, bool]:
