@@ -258,6 +258,14 @@ scripts/rollback.sh --latest
 - 部署后验收 `healthz`、容器状态、日志无 traceback；失败直接打印回滚命令
 - 服务器是 2 核 1.6G：**不在上面跑构建和测试**
 
+### 出站代理（只有 Google 走）
+
+服务器上有一个 mihomo 代理容器，作为 compose 里的 `proxy` 服务运行，**只在 compose 内部网络可达、不对外开放任何端口**。`my-robot` 通过 `HTTPS_PROXY`/`HTTP_PROXY` 指向它，`NO_PROXY` 里明确列了 DeepSeek、QQ 侧、网易云和内部服务——**只有 Google 系（Gemini / Antigravity）走代理**，其余直连，否则会多一跳延迟，QQ 侧还可能因为代理出口在境外被判异地。
+
+- 配置与节点信息在服务器 `/root/kirikobot/proxy/`，**不进仓库**，compose 里只写宿主机路径 `./proxy`
+- 换机器时这一层要单独准备，它不随 `scripts/deploy.sh` 同步（脚本只同步代码白名单）
+- 代理不自建订阅、不跑测速：节点失效时表现为「Google 超时」，业务仍按 provider 回落到 deepseek
+
 ---
 
 ## 配置项
