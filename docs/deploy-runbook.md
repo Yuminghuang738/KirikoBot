@@ -229,6 +229,10 @@ ssh … 'sha256sum /root/kirikobot/KirikoBot/main.py'
    - compose 里的 `proxy` 服务（容器名 `kirikobot2-proxy-1`，网络内 `proxy:7890`，无端口映射）——撤法是 compose 里删掉 `proxy` 服务；
    - 宿主机 systemd `mihomo.service`（`/usr/local/bin/mihomo`，绑 `172.18.0.1:7890` + `127.0.0.1:9090`）——撤法是 `systemctl disable --now mihomo`。
    两套都能出网；撤错等于没撤。长期只留一套，别留两条出口（出问题时分不清该看谁的日志）。
+7. **【自带到期日】在 provider PR（`AI_PROXY` + 显式 `proxies=`）合入并验证之前，禁止重建 `my-robot` 容器。**
+   原因：仓库 compose 里没有全局代理 env（`#118` 已删掉），重建会让 Google 调用静默失效，而 DeepSeek 直连看起来一切正常，症状是"只有某些功能不通"——这种洞没人会去查。
+   这段时间内**只允许 `docker compose restart my-robot`**；追加新 env 用 `restart` 就够（已实测，见第 0 节 ①）。
+   **本条在 provider PR 落地并验证后自动失效**，届时随该 PR 一起删除。
 6. **公网可达性不要在沙箱里判断**：沙箱里连任何地址都会「成功」，测出来的是假结论。判据只有两个——云控制台安全组，或从第三方机器 `nc -vz <ip> <port>`。
 7. **部署前必须记录 HEAD，且工作区必须是干净的。** `git rev-parse HEAD` + `git status --porcelain`（只允许 `?? KirikoBot/stickers/` 这类被 ignore 的运行时数据）。**从脏树拷代码上线，回滚时找不到回滚点**——这是硬条件，不是建议。
 8. **禁止 `docker compose up -d --build`。** 理由是环境：2 核 1.6G 上构建慢且可能 OOM。**不是**「重建会丢依赖」——那条说法已作废（`numpy`/`scipy`/`edge_tts`/`tabulate` 在代码里 0 import 或只在待删的死代码里，丢了不影响启动）。
