@@ -1110,8 +1110,6 @@ def api_balance():
         return jsonify({
             "ok": False,
             "supported": False,
-            # 机读原因码：前端按它决定藏按钮还是提示，不用解析中文文案
-            "reason": "provider_unsupported",
             "error": "当前 AI 后端不支持余额查询",
         })
     result = balance_service.get_balance()
