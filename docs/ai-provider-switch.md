@@ -38,6 +38,25 @@ cd /root/kirikobot/KirikoBot
 python3 -m pytest tests/test_antigravity_sdk_smoke.py -q
 ```
 
+## 2.4 通用 OpenAI 兼容网关（`AI_PROVIDER=openai`）
+
+`AI_PROVIDER=openai` 表示「走一条通用的 OpenAI 兼容 HTTP 网关」，能力按保守集算：
+
+| 能力 | deepseek | openai |
+|---|---|---|
+| `thinking` 私有字段 | 发 | **不发**（严格实现收到会 400） |
+| `reasoning_effort` | 思考时发档位 | 思考时发档位 |
+| 余额接口 | 有 | **无**（`/status.balance=false`，`/api/balance` 回 `supported:false`） |
+| `reasoning_content` 回传 | 回传 | **不回传** |
+
+「关掉思考」怎么表达由能力位 `reasoning_off_value` 决定：填具体值就下发
+`reasoning_effort=<该值>`，填 `None` 就**整个省略**该字段、退回服务端默认档。
+DeepSeek 现在填的是 `None` 并继续用自己的 `thinking` 开关——**不要**为了统一
+改成 `"none"`，除非真机验过它确实被接受；否则表现是「变慢变贵而且没人报错」。
+
+另外：名字仍是 `deepseek`、但 `AI_BASE_URL` 指向别家网关时，能力会自动退到
+openai 那套保守集——判断依据是**实际落在哪**，不是开关叫什么。
+
 ## 2.5 普通代码部署用 `restart` 就够
 
 只更新代码、`.env` 一个字没改时，**不要**对生产容器做 `--force-recreate`：

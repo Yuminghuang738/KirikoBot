@@ -266,6 +266,27 @@ def test_provider_switches_over_after_late_sdk_install(monkeypatch):
     assert ag.provider_label() == "antigravity"
 
 
+def _capture_quick_chat(monkeypatch) -> dict:
+    """拦住 HTTP 请求，返回被捕获的 payload。"""
+    seen: dict = {}
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    def fake_post(url, **kwargs):
+        seen["url"] = url
+        seen["payload"] = kwargs["json"]
+        return _Resp()
+
+    monkeypatch.setattr(ai_server.requests, "post", fake_post)
+    monkeypatch.setattr(ai_server.ai_metrics, "record", lambda **kw: None)
+    return seen
+
+
 # ── F1 的接线：模型真正拿到的 schema 有没有被筛过 ──────────
 # 只测 filter_tools() 本身证明不了闸门在岗：把 main._enabled_tools() 里那行
 # filter_tools(...) 拆掉，功能测试全绿，等于闸门失效也没人知道。
@@ -288,3 +309,72 @@ def test_enabled_tools_keeps_balance_on_the_default_backend(monkeypatch):
 
     names = [t["function"]["name"] for t in main._enabled_tools()]
     assert "check_balance" in names
+
+
+# ── B：AI_PROVIDER=openai 与「按实际落点推导能力」───────────
+
+def test_openai_provider_declares_conservative_capabilities(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "openai")
+    caps = ai_capabilities.current()
+    assert caps.name == "openai"
+    # 没有 DeepSeek 的 thinking 方言、没有余额接口、不回传 reasoning_content
+    assert caps.supports_thinking_toggle is False
+    assert caps.supports_balance is False
+    assert caps.supports_reasoning_passthrough is False
+    assert caps.supports_reasoning_effort is True
+    assert caps.reasoning_off_value is None
+
+
+def test_openai_never_receives_the_thinking_dialect(monkeypatch):
+    """严格实现的网关收到厂商私有 thinking 字段会 400，所以一个字节都不能发。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "openai")
+    seen = _capture_quick_chat(monkeypatch)
+
+    ai_server.quick_chat("sys", "user", thinking=True)
+
+    assert "thinking" not in seen["payload"]
+    assert seen["payload"]["reasoning_effort"] == Config.AI_REASONING_EFFORT
+
+
+def test_openai_off_sends_no_reasoning_field(monkeypatch):
+    """reasoning_off_value=None 时「关」就是整个省略，退回服务端默认档。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "openai")
+    seen = _capture_quick_chat(monkeypatch)
+
+    ai_server.quick_chat("sys", "user")   # thinking=False
+
+    assert "thinking" not in seen["payload"]
+    assert "reasoning_effort" not in seen["payload"]
+
+
+def test_reasoning_off_value_is_used_when_declared(monkeypatch):
+    """声明了具体「关」值就发它——将来验过 DeepSeek 认 "none" 才用得上。"""
+    caps = ai_capabilities.Capabilities(
+        name="strict-openai", supports_thinking_toggle=False,
+        supports_reasoning_effort=True, reasoning_off_value="none",
+    )
+    monkeypatch.setattr(ai_capabilities, "current", lambda: caps)
+    seen = _capture_quick_chat(monkeypatch)
+
+    ai_server.quick_chat("sys", "user")
+
+    assert seen["payload"]["reasoning_effort"] == "none"
+
+
+def test_base_url_pointing_elsewhere_degrades_deepseek_capabilities(monkeypatch):
+    """名字还叫 deepseek、地址已经指向别家网关 → 不能沿用私有的 thinking/余额。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    monkeypatch.setattr(Config, "AI_BASE_URL", "https://openrouter.ai/api/v1/chat/completions")
+
+    caps = ai_capabilities.current()
+    assert caps.name == "openai"
+    assert caps.supports_balance is False
+
+
+def test_default_deepseek_endpoint_keeps_deepseek_capabilities(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    monkeypatch.setattr(Config, "AI_BASE_URL", "https://api.deepseek.com/chat/completions")
+
+    caps = ai_capabilities.current()
+    assert caps.name == "deepseek"
+    assert caps.supports_balance is True

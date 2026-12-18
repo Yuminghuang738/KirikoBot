@@ -18,16 +18,24 @@ from config import Config
 logger = logging.getLogger(__name__)
 
 
-def _thinking_extra(thinking: bool) -> dict[str, Any]:
-    """厂商私有的 `thinking` 字段：对方声明支持才下发。
+def _thinking_extra(thinking: bool, effort: str | None = None) -> dict[str, Any]:
+    """「这轮要不要思考」的全部表达，按能力位拼，不按厂商名。
 
-    DeepSeek 需要它——quick_chat 的注释记着，漏传会默认成 `high` effort，
-    vision / judge 这些本该关掉思考的调用会静默变贵；严格的 OpenAI 实现收到
-    这个字段会 400。所以按能力开关，不按厂商名。
+    - 有 `thinking` 开关的后端（DeepSeek）：下发 `thinking:{type}`；
+    - 只有 `reasoning_effort` 的后端：思考时发档位；
+    - 「关」怎么表达由 `reasoning_off_value` 声明：None 就整个省略该字段，
+      退回服务端默认档——传对方不认识的枚举值换来的是 400，不是静默忽略。
     """
-    if not ai_capabilities.current().supports_thinking_toggle:
-        return {}
-    return {"thinking": {"type": "enabled" if thinking else "disabled"}}
+    caps = ai_capabilities.current()
+    extra: dict[str, Any] = {}
+    if caps.supports_thinking_toggle:
+        extra["thinking"] = {"type": "enabled" if thinking else "disabled"}
+    if thinking:
+        if caps.supports_reasoning_effort:
+            extra["reasoning_effort"] = effort or Config.AI_REASONING_EFFORT
+    elif caps.reasoning_off_value:
+        extra["reasoning_effort"] = caps.reasoning_off_value
+    return extra
 
 
 def quick_chat(
@@ -79,8 +87,6 @@ def quick_chat(
         "temperature": temperature,
         "stream": False,
     }
-    if thinking and ai_capabilities.current().supports_reasoning_effort:
-        payload["reasoning_effort"] = Config.AI_REASONING_EFFORT
 
     started = time.perf_counter()
     try:
@@ -220,7 +226,7 @@ class AiServer:
                 {"content": self.user_text, "role": "user"},
             ],
             "model": self.model_type,
-            **_thinking_extra(self.thinking_type == "enabled"),
+            **_thinking_extra(self.thinking_type == "enabled", self.reasoning_effort),
             "response_format": {"type": "text"},
             "max_tokens": 6000,
             "frequency_penalty": 0,
@@ -238,9 +244,6 @@ class AiServer:
         if ai_capabilities.current().supports_tools and self.tools:
             request_dict["tools"] = self.tools
             request_dict["tool_choice"] = "auto"
-        if self.thinking_type == "enabled" and ai_capabilities.current().supports_reasoning_effort:
-            # Only meaningful with thinking on; the API rejects/defaults otherwise.
-            request_dict["reasoning_effort"] = self.reasoning_effort
 
         headers = {
             "Content-Type": "application/json",
@@ -394,7 +397,7 @@ class AiServer:
         request_dict: dict[str, Any] = {
             "messages": follow_up_messages,
             "model": self.model_type,
-            **_thinking_extra(self.thinking_type == "enabled"),
+            **_thinking_extra(self.thinking_type == "enabled", self.reasoning_effort),
             "max_tokens": 6000,
             "frequency_penalty": 0,
             "presence_penalty": 0,
@@ -402,8 +405,6 @@ class AiServer:
             "top_p": 0.9,
             "stream": False,
         }
-        if self.thinking_type == "enabled" and ai_capabilities.current().supports_reasoning_effort:
-            request_dict["reasoning_effort"] = self.reasoning_effort
 
         headers = {
             "Content-Type": "application/json",

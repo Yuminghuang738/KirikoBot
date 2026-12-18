@@ -35,6 +35,11 @@ class Capabilities:
     supports_thinking_toggle: bool = False
     # 认不认 OpenAI 官方的 reasoning_effort（只有档位，没有 OFF）
     supports_reasoning_effort: bool = True
+    # 「关掉思考」要下发的 reasoning_effort 值。没有 `thinking` 开关的后端
+    # 只能靠这个表达"别思考"；填 None 表示**整个省略**该字段、退回服务端默认档。
+    # DeepSeek 先保持 None：它有自己的 thinking 开关，删方言要等真机验过
+    # `reasoning_effort: "none"` 确实被接受（否则是变慢变贵、而且没人报错）。
+    reasoning_off_value: str | None = None
 
 
 DEEPSEEK = Capabilities(
@@ -57,10 +62,24 @@ ANTIGRAVITY = Capabilities(
     supports_reasoning_effort=False,
 )
 
+# 通用 OpenAI 兼容网关：认官方 reasoning_effort，但没有 DeepSeek 的 thinking
+# 方言、没有余额接口、也不回传 reasoning_content（严格实现会因未知字段 400）。
+OPENAI = Capabilities(
+    name="openai",
+    supports_tools=True,
+    supports_vision=True,
+    supports_balance=False,
+    supports_reasoning_passthrough=False,
+    supports_thinking_toggle=False,
+    supports_reasoning_effort=True,
+    reasoning_off_value=None,
+)
+
 # 默认/未知开关值都按 OpenAI 兼容 HTTP（deepseek）处理，和 ai_server 的回落一致。
 KNOWN: dict[str, Capabilities] = {
     "deepseek": DEEPSEEK,
     "antigravity": ANTIGRAVITY,
+    "openai": OPENAI,
 }
 
 
@@ -78,7 +97,19 @@ def current() -> Capabilities:
     """
     # 唯一真源：provider_label() 已经把「开关开没开、SDK/key 在不在」解析成
     # 实际落点；能力层再自己判断一遍，两份判断迟早分叉（Aya ① 就是这么漏的）。
-    return for_provider(antigravity_provider.provider_label())
+    label = antigravity_provider.provider_label()
+    caps = for_provider(label)
+    # 名字还叫 deepseek、但地址已经指向别家网关时，不能沿用 DeepSeek 的能力：
+    # `thinking` 方言和余额接口都是它家私有的。按「实际落在哪」退保守集。
+    if caps is DEEPSEEK and not _base_url_is_deepseek():
+        return OPENAI
+    return caps
+
+
+def _base_url_is_deepseek() -> bool:
+    """`AI_BASE_URL` 是否仍然指向 DeepSeek 官方端点。"""
+    url = str(getattr(Config, "AI_BASE_URL", "") or "")
+    return "api.deepseek.com" in url
 
 
 # ── 工具按能力过滤 ────────────────────────────────────────
