@@ -80,8 +80,10 @@ WORK="$(mktemp -d)"
 SUBCONV_CID=""
 cleanup() {
     [[ -n "$SUBCONV_CID" ]] && docker rm -f "$SUBCONV_CID" >/dev/null 2>&1 || true
+    [[ -n "${HTTP_PID:-}" ]] && kill "$HTTP_PID" >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
+cleanup_plus_http() { cleanup; }
 trap cleanup EXIT
 
 URL="$(tr -d '\r\n' < "$SUB_FILE")"
@@ -111,7 +113,22 @@ if grep -q '^proxies:' "$WORK/sub.raw"; then
     cp "$WORK/sub.raw" "$WORK/converted.yaml"
 else
     log "交给 subconverter 转 clash"
-    SUBCONV_CID="$(docker run -d --rm -p 127.0.0.1:25500:25500 "$SUBCONV_IMAGE")" \
+    # subconverter 自己**没有代理**，让它直接去拉订阅域名只会 403 → 它回 400。
+    # 所以订阅内容已经由上面经代理取到 $WORK/sub.raw，这里起一个只绑 127.0.0.1 的
+    # 临时静态服务器，让 subconverter 从本地读——转换这一步不再需要外网。
+    PORT="${SUBCONV_FETCH_PORT:-18080}"
+    ( cd "$WORK" && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1 ) &
+    HTTP_PID=$!
+    trap cleanup_plus_http EXIT
+    READY=0
+    for _ in $(seq 1 20); do
+        if curl -fsS -o /dev/null "http://127.0.0.1:$PORT/sub.raw" 2>/dev/null; then READY=1; break; fi
+        sleep 1
+    done
+    (( READY )) || die "本地临时服务器没起来（端口 $PORT 被占？可用 SUBCONV_FETCH_PORT 换）"
+
+    # --network host：subconverter 要能访问上面那个 127.0.0.1 上的临时服务器
+    SUBCONV_CID="$(docker run -d --rm --network host "$SUBCONV_IMAGE")" \
         || die "启动 subconverter 失败（镜像 $SUBCONV_IMAGE 拉不到？）"
     READY=0
     for _ in $(seq 1 30); do
@@ -122,11 +139,13 @@ else
 
     # 订阅链接既不能进 argv（宿主机 ps 能看见），也不能进 shell 历史：
     # urlencode 从 stdin 读，请求参数用 curl 的 `-K -` 从 stdin 读配置。
-    ENC="$(printf '%s' "$URL" | python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.stdin.read().strip(),safe=""))')" \
+    # 注意喂进去的是本地地址，真正的订阅链接始终只在上面那次 curl 里出现。
+    ENC="$(printf 'http://127.0.0.1:%s/sub.raw' "$PORT" \
+        | python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.stdin.read().strip(),safe=""))')" \
         || die "urlencode 失败（需要 python3）"
     printf 'url = "http://127.0.0.1:25500/sub?target=clash&url=%s&emoji=false&udp=true&tfo=false&new_name=true"\n' "$ENC" \
         | curl -fsSL --max-time 120 -K - -o "$WORK/converted.yaml" \
-        || die "subconverter 转换失败（400 且 body 为 No nodes were found 表示当前订阅格式这个版本解析不了）"
+        || die "subconverter 转换失败（400 且 body 为 No nodes were found 表示这个版本解析不了该订阅格式）"
 fi
 
 # 抽出 proxies: 段（顶层键，到下一个小写字母开头的顶层键为止）
