@@ -110,7 +110,7 @@ async function updateStatus(){
       `<div class="row"><span class="s-dot" style="background:${s.ok?'var(--green)':'var(--red)'}"></span>${s.ok?'运行中':'离线'} · ${fmtUptime(s.uptime||0)}</div>`+
       `<div>工具 ${s.tools||'?'} · 表情 ${s.stickers||'?'} · 群 ${s.groups||'?'}</div>`+
       `<div>模型 ${esc(s.model||'?')} · 调度器 ${s.scheduler?'运行':'停止'}</div>`+
-      `<div><a href="#" onclick="queryBalance(event)">查询余额</a> <span id="balanceText"></span></div>`;
+      `<div>${s.balance===false?'':`<a href="#" onclick="queryBalance(event)">查询余额</a> `}<span id="balanceText"></span></div>`;
     const tr=$('tbRight');
     if(tr)tr.innerHTML=
       `<span class="pill ${s.ok?'ok':'err'}"><span class="s-dot" style="background:currentColor"></span>${s.ok?'运行中':'离线'}</span>`+
@@ -130,6 +130,12 @@ async function queryBalance(e){
   el.textContent='查询中...';
   try{
     const r=await fetch('/api/balance').then(r=>r.json());
+    if(r.supported===false){
+      // 当前落点没有余额能力：后端没有去查别家的接口，这里也不显示任何数字。
+      el.textContent=r.error||'当前 AI 后端不支持余额查询';
+      el.style.color='var(--muted)';
+      return;
+    }
     if(r.ok&&r.data){
       const infos=r.data.balance_infos||[];
       if(infos.length){const i=infos[0];el.textContent=i.total_balance+' '+i.currency;el.style.color='var(--green)'}
