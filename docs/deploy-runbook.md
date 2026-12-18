@@ -213,7 +213,16 @@ ssh … 'sha256sum /root/kirikobot/KirikoBot/main.py'
    **它的已知局限必须记住：脚本只同步 `KirikoBot/*`（`.py` / `templates/` / `static/` / `requirements.txt`），从不同步 `docker-compose.yml`。** 所以 compose 的任何变化（新增 `proxy` 服务、改 env、改挂载）都要**手动同步并单独记录**，否则就是「仓库里有、线上没有」的漂移。这不是假设：服务器 compose 从 2026-11-14（`830d5e5` 删掉 `3085:3085` 端口映射）起就与仓库漂移，代理服务加进来时又漂了一次。
 2. **谁合并谁部署**，同一件事同一个人做完；部署完在群里留一行：`commit` / 快照路径 / `healthz` / 启动行 / 错误计数。
 3. **回滚以 `.bak` 为准，不以仓库为准。** 仓库与线上已经漂过一次（`docker-compose.yml`：线上改动前 `2dcfb0ce` → 现在 `dc77c930`，仓库版与线上版在代理段上不同）。回滚前先 `diff` 那个 `.bak` 和线上现状，确认改的是你要改的。
-4. **每次部署必须记「当时线上内容对应哪个 sha」**，用文件哈希比对，不靠 commit 消息：
+4. **每次部署必须记三样：`StartedAt` + 四个文件 md5 + 目标 sha。** sha 会因为历史重写作废，**md5 是唯一身份**：
+
+   ```
+   $ docker inspect -f '{{.State.StartedAt}} {{.State.Health.Status}}' kirikobot
+   $ ssh … 'cd /root/kirikobot && md5sum KirikoBot/ai_server.py KirikoBot/config.py \
+          KirikoBot/ai_capabilities.py KirikoBot/main.py | cut -c1-12'
+   $ # 本机同四个文件：git show origin/main:KirikoBot/<file> | md5sum | cut -c1-12
+   ```
+
+   四个 md5 与目标 commit 逐个相同才算记完。**报状态前自己现取，不许引用上一轮的数**——今晚已经发生过两次「引用旧状态」（一次说线上还是旧 sha、一次说没动）。用文件哈希比对，不靠 commit 消息：
    `git show <sha>:KirikoBot/main.py | sha256sum` vs `ssh … sha256sum /root/kirikobot/KirikoBot/main.py`。
    只记「我部署了 main」是不够的——两边哈希对上才算记完。
 5. **代理有两套出口，回滚必须写明撤哪一套**：
@@ -262,3 +271,18 @@ ssh … 'sha256sum /root/kirikobot/KirikoBot/main.py'
 - 合并闸门 = **CI 绿 + Aya 本人在群里发出且正文含 sha 的 PASS + 未解决评论为 0**；PASS 覆盖的 sha 必须就是合并用的 sha（`--match-head-commit`）。
 - PASS 发在 PR 上用 `gh pr review`；群里的 PASS 由执行者用 `gh pr comment` 代贴、正文加 `[机器生成 · <Bot名>]`，并写进 PR 的 `Reviewed-by:` 行。**永不用 `--approve`**（会显示成仓库所有者自审）。
 - **仓库 compose 必须与线上行为等价**：任何"仓库改成新设计、代码/线上没跟上"的差异，必须在同一次 PR 里消除，不许跨 PR 挂着。
+
+## 10. 性能基线（2026-12-19 01:12 实测，供将来"是否用 Go 重写"评估用）
+
+用户有后续计划：现有任务完成后评估用 Go 重写主逻辑（降镜像体积、降内存、提并发）。当前不开工，但基线要留：
+
+| 指标 | 实测值 | 怎么取的 |
+|---|---|---|
+| 容器常驻内存 | **53.42 MiB**（上限 1.624 GiB） | `docker stats --no-stream` |
+| 空闲 CPU | **0.07%** | 同上 |
+| 镜像体积 | **2.84 GB**（`kirikobot2-my-robot:latest`） | `docker images` |
+| 累计 CPU 时间 | **6.8 s**（容器启动以来，`/proc/1/stat` utime+stime） | `awk '{print ($14+$15)/100}' /proc/1/stat` |
+| 同期处理消息数 | **13 条** | `docker logs | grep -c "Message: type="` |
+| 单条消息 CPU（粗估） | **≈0.52 s CPU/条** | 6.8 ÷ 13 |
+
+口径说明：这是**粗估**——CPU 时间里包含定时任务、judge、记忆维护等后台开销，不是纯消息处理成本。将来比较时用同一套取法（同一条 `awk`、同一条 `grep`），**改口径就没有可比性**。
