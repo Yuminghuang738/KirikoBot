@@ -1659,7 +1659,7 @@ async function loadAiUsage(){
     <td>${esc(AI_SOURCE_LABEL[b.source]||b.source)}</td>
     <td style="font-variant-numeric:tabular-nums">${b.calls}</td>
     <td style="font-variant-numeric:tabular-nums">${b.tokens.toLocaleString()}</td>
-    <td style="font-variant-numeric:tabular-nums">$${b.cost_usd.toFixed(4)}</td>
+    <td style="font-variant-numeric:tabular-nums">${b.cost_usd!=null?'$'+b.cost_usd.toFixed(4):'—'}</td>
     <td style="font-variant-numeric:tabular-nums">${b.avg_ms} ms</td>
     <td>${b.failed?`<span class="tag err">${b.failed}</span>`:'<span class="tag ok">0</span>'}</td>
   </tr>`).join('');
@@ -1683,7 +1683,7 @@ async function loadAiUsage(){
     <div class="tile c1 b-3 reveal" style="--i:0"><div class="tico">📞</div><div class="tbody"><div class="num">${t.calls}</div><div class="lbl">调用次数</div></div></div>
     <div class="tile ${t.success_rate>=99?'c2':'c6'} b-3 reveal" style="--i:1"><div class="tico">✅</div><div class="tbody"><div class="num">${t.success_rate}%</div><div class="lbl">成功率${t.failed?`（失败 ${t.failed}）`:''}</div></div></div>
     <div class="tile c4 b-3 reveal" style="--i:2"><div class="tico">⚡</div><div class="tbody"><div class="num">${L.p95_ms}<span style="font-size:.8rem;font-weight:600"> ms</span></div><div class="lbl">P95 延迟（均值 ${L.avg_ms}）</div></div></div>
-    <div class="tile c5 b-3 reveal" style="--i:3"><div class="tico">💵</div><div class="tbody"><div class="num">$${t.cost_usd.toFixed(4)}</div><div class="lbl">成本估算</div></div></div>
+    <div class="tile c5 b-3 reveal" style="--i:3"><div class="tico">💵</div><div class="tbody"><div class="num">${t.cost_usd!=null?'$'+t.cost_usd.toFixed(4):'—'}</div><div class="lbl">成本估算</div></div></div>
   </div>
 
   <div class="bento" style="margin-top:16px">
