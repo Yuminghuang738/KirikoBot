@@ -1,6 +1,6 @@
 # KirikoBot 改进 Backlog（第一轮）
 
-> 维护：Hina（策划）· 最后更新 2026-12-19 · 首轮基线 commit `8170c65`；R19 追加时 main `8aad829`；R20 追加时 main `a364dcd`；R21–R23 追加时 main `8e3035a`
+> 维护：Hina（策划）· 最后更新 2026-12-19 · 首轮基线 commit `8170c65`；R19 追加时 main `8aad829`；R20 追加时 main `a364dcd`；R21–R23 追加时 main `8e3035a`；12-19 修订基于 `c291d1b`
 > 本文件是本阶段（诊断与提案）的唯一产出，仓库代码零改动。
 > 排序原则：先按严重度（P0 安全/数据丢失 > P1 用户可感知 > P2 维护性），同档按修复成本从低到高。
 > 证据来源：本地代码与测试、`eval/out/` 30 份历史结果、线上只读查询（docker logs/ps/stats、robot.db `mode=ro`）、Aya 安全审计复现、Ren 覆盖率与部署实测。数据截至 2026-11-13 17:30（线上 DB 到 17:25）。
@@ -25,21 +25,21 @@
 | 4 | R04 | dsh_agent 在容器内可任意执行，`.env` 又在 rw 挂载里 | P0 | 中 | 已采纳（P0 必修，单独一批） |
 | 5 | R05 | 产物直链硬编码内网 IP、文件名未编码 | P1 | 小 | 已采纳（与 R01 同 PR） |
 | 6 | R06 | 自回工具结果不落历史、不落 tool_usage：596 条空 assistant，56 条近 7 天 | P1 | 小 | 建议首批 |
-| 7 | R07 | 部署链路无 git、文档仍写 `git pull`、三份 compose，误同步可覆盖 26 天数据 | P1 | 中 | 进行中（Ren 脚本，待 Aya 验） |
-| 8 | R08 | 「超级大脑」页 3085 白屏：端口没监听、`web_token` 从不返回 | P1 | 小 | 待采纳 |
+| 7 | R07 | 部署链路无 git、文档仍写 `git pull`、三份 compose，误同步可覆盖 26 天数据 | P1 | 中 | 进行中（脚本已合入 main（`7466da5`，后由 `#124` 修正），待线上验收） |
+| 8 | R08 | 「超级大脑」页 3085 白屏：端口没监听、`web_token` 从不返回 | P1 | 小 | 作废（随 R20 下线，见正文） |
 | 9 | R09 | `ai_server.py` 测试覆盖 9.4%，最贵的调用链没有回归网 | P1 | 中 | 待采纳 |
 | 10 | R10 | 依赖不锁、镜像 2.84 GB、线上多装的包不在 requirements，重建即丢 | P1 | 中 | 待采纳（重建前必须先做） |
 | 11 | R11 | DB 无 schema_version，迁移失败被静默吞掉，默认库路径随 CWD 漂 | P2 | 小 | 待采纳 |
 | 12 | R12 | 限流器桶只删空的、从不按时间老化，内存只增 | P2 | 小 | 待排期 |
 | 13 | R13 | compose 没有内存上限，swap 已用 620 MB，OOM 会连 QQ 一起带走 | P2 | 小 | 待排期 |
-| 14 | R14 | `/tmp/dsh_run_debug.log` 无轮转、含任务原文 | P2 | 小 | 待排期 |
+| 14 | R14 | `/tmp/dsh_run_debug.log` 无轮转、含任务原文 | P2 | 小 | 作废（`dsh_client.py` 已删） |
 | 15 | R15 | 提醒发送失败仍标记 fired，用户永远收不到 | P2 | 小 | 待排期 |
-| 16 | R16 | 死代码/重复实现：weather_service、test.py、三份 `_create_session`、import 即起调度器 | P2 | 小 | 待排期 |
-| 17 | R17 | 文档漂移：测试数 621/681/694 三个数字，部署步骤与现实相反 | P2 | 小 | 待采纳 |
+| 16 | R16 | 死代码/重复实现：weather_service、test.py、三份 `_create_session`、import 即起调度器 | P2 | 小 | 部分完成（tts/test.py 已清；weather_service 等仍在） |
+| 17 | R17 | 文档漂移：测试数 621/681/694 三个数字，部署步骤与现实相反 | P2 | 小 | 部分完成（测试数已统一；部署章节仍写 rebuild/git pull） |
 | 18 | R18 | eval 结果停在 10-31，之后人格与断句大改；线上群背景开关与 eval 配置不一致 | P2 | 中 | 暂缓（先做 R09/R16 再测） |
-| — | R19 | 长回复分句回归：换行断句被 splitter 忽略，25/30 条整段发送 | P1 | 小 | 已采纳（阶段 5 修复中） |
-| — | R20 | 移除 DSH（超级大脑）桥接：工具 20→18，代码深删、数据全留 | P1 | 中 | 进行中（**前端已移除，后端待做**） |
-| — | R21 | 语音/搜索/成本下线后，提示词仍在教模型调不存在的工具（位置清单） | P1 | 小 | 待开工（与 Ren 的删除 PR 同批） |
+| — | R19 | 长回复分句回归：换行断句被 splitter 忽略，25/30 条整段发送 | P1 | 小 | 已修复（已合入 main：`75a07a5`/`e3f38ea`/`0e2617d`） |
+| — | R20 | 移除 DSH（超级大脑）桥接：工具 20→17（`#111` 后 19→17），代码深删、数据全留 | P1 | 中 | 进行中（**前端已合并 `#113`，后端待做**） |
+| — | R21 | 语音/成本下线后的提示词清理（§A/§C 完成；§B 搜索保留，已取消） | — | 小 | 已完成 / 已取消（`#111`；搜索不动） |
 | — | R22 | 面板 `innerHTML` 转义纪律无自动化守护，唯一覆盖随 DSH 前端删除消失 | P2 | 小 | 待采纳 |
 | — | R23 | Go 重写主逻辑评估：DSH 先砍，Go 边际 ~460MB 镜像 / 50–80MB 内存，并发无瓶颈 | — | 大 | 评估完成：暂缓，先做 R20 + 依赖瘦身 |
 
@@ -190,7 +190,7 @@
 
 ### R07 · 部署链路无 git、文档仍写 `git pull`、三份 compose，误同步可覆盖 26 天数据
 
-**状态**：进行中（Ren 的 `scripts/deploy.sh` / `rollback.sh` 已出现，待 Aya 验） · **成本**：中
+**状态**：进行中（`scripts/deploy.sh` / `rollback.sh` 已合入 main（`7466da5`，后由 `#124` 修正），待一次线上部署验收） · **成本**：中
 
 **证据**
 - 线上 `git -C /root/kirikobot rev-parse --is-inside-work-tree` → `fatal: not a git repository`；部署是整目录拷贝，没有版本号、没有回滚。
@@ -380,7 +380,7 @@
 
 ### R16 · 死代码/重复实现：weather_service、test.py、三份 `_create_session`、import 即起调度器
 
-**状态**：待排期 · **成本**：小
+**状态**：部分完成（2026-12-19：`tts_service.py` / `tts_engine.py` 随 `#111` 删除、`test.py` 已不在；`weather_service.py`、三份 `_create_session`、import 即起调度器仍在） · **成本**：小
 
 **证据**
 - `KirikoBot/weather_service.py` 被 git 跟踪（`git ls-files` 有），但全仓除自身外 0 处引用；`tests/test_feature_removal.py:73` 已确认天气工具移除。
@@ -400,7 +400,7 @@
 
 ### R17 · 文档漂移：测试数 621/681/694 三个数字，部署步骤与现实相反
 
-**状态**：待采纳 · **成本**：小
+**状态**：部分完成（2026-12-19 核对：测试数已统一成「1,000+」；`README.md:212` 仍写 `docker compose up -d --build`、`DEVELOPMENT_GUIDE.md:1504` 仍写 `git pull --ff-only`） · **成本**：小
 
 **证据**
 - `README.md:6` 写「20 个工具 · **681** 条测试」，`README.md:196` 又写「tests/ # **621** 条测试」；实际 `python3 -m pytest tests/ -q` = **694**（17:30 基线），Ren 并入部署脚本测试后 **708**。
@@ -442,7 +442,7 @@
 
 ### R19 · 长回复分句回归：换行断句被 splitter 忽略，25/30 条整段发送
 
-**状态**：已采纳（阶段 5 插队修复，Ren 实现中；PR 待开） · **成本**：小
+**状态**：已修复（已合入 main：`75a07a5` 断句重构、`e3f38ea` 依赖句回粘、`0e2617d` 列表守卫；回归在 `tests/test_pacing_reply.py`） · **成本**：小
 
 **证据**（线上只读副本，2026-11-14 00:13，`history` 8,231 条 assistant）
 - 最近 30 条 `length(content)>50` 的 assistant 回复（id 17043–17167，13:45–23:48）：**30/30 的每一行都不以 `。！？` 结尾**；其中 25 条全文连一个 `。！？` 都没有，5 条只有 1 个且不在行尾。
@@ -473,9 +473,9 @@
 **不做**
 - 不改模型提示词逼它输出句号；不恢复旧的「按句号切」逻辑；不在发送层做字符数截断。
 
-### R20 · 移除 DSH（超级大脑）桥接：工具 20→18，代码深删、数据全留
+### R20 · 移除 DSH（超级大脑）桥接：工具 20→17（`#111` 后 19→17），代码深删、数据全留
 
-**状态**：进行中——**前端已移除，后端待做**。前端：`14e3ba6`（分支 `feat/dashboard-dsh-removal-r20`，worktree `yui-dsh2`；`dashboard.html` 侧栏 −3、`app.js` −202、`app.css` −38，4 条 `/api/dsh/*` 契约保留为 `panel:false`），main 尚未合并。后端（Ren）：`dsh_agent`/`send_file` 工具、`dsh_client.py`/`dsh_deliver.py`、4 条路由、6 个 `DSH_*`、`feature_gate` 两条、`database_manager` 三个方法、8 个 dsh 测试文件 + `test_send_file.py` 15 个函数。 · **成本**：中
+**状态**：进行中——**前端已合并（`#113` → main，已上线），后端待做**。前端：`14e3ba6`（`dashboard.html` 侧栏 −3、`app.js` −202、`app.css` −38，4 条 `/api/dsh/*` 契约保留为 `panel:false`）。后端（Ren）：`dsh_agent`/`send_file` 工具、`dsh_client.py`/`dsh_deliver.py`、4 条路由、6 个 `DSH_*`、`feature_gate` 两条、`database_manager` 三个方法、8 个 dsh 测试文件 + `test_send_file.py` 15 个函数。 · **成本**：中
 
 **分工**：后端 Ren（Python、路由、工具注册、测试）；前端 Yui（`dashboard.html` 侧栏、`app.js:1783–1979` DSH 段、`app.css:1198–1231`）。两边合到一个 PR 前先各自跑通。
 
@@ -487,7 +487,7 @@
 - **新 provider 不会补上**：迁移后 `enabled_tools=[]`，内置 11 个工具全关（Aya 实测 `resolve_active_tools` → `set()`），没有文件写工具，`last_artifact:*` 不会再有生产者。
 
 **影响面**
-- 工具 **20 → 18**：`dsh_agent`、`send_file` 一起下线。提示词 `prompt_builder.py:132–133` 必须**重写**而非只删——现有句子是「平时复杂任务一律调用 dsh_agent，绝不推脱」，删了工具还留着这句，模型会去调一个不存在的工具。
+- 工具 **19 → 17**（`#111` 删语音后由 20 降到 19）：`dsh_agent`、`send_file` 一起下线。提示词 `prompt_builder.py:132–133` 必须**重写**而非只删——现有句子是「平时复杂任务一律调用 dsh_agent，绝不推脱」，删了工具还留着这句，模型会去调一个不存在的工具。
 - **DB 全留、只停写**：`tool_usage` 表与 6 个列（`duration_ms/status/session_key/session_recovered/queue_wait_ms/error`）保留，54 行历史保留（只从 UI 消失，行还在）；`app_state` 的 `dsh_session:*`×7、`dsh_delivered:*`×2 保留给回滚；`database_manager.py:339–344` 的 ALTER 块**不动**，只删 `start_dsh_task`/`finish_dsh_task`/`mark_stale_dsh_tasks_interrupted` 三个方法。
 - **回滚**：纯代码 revert + 部署快照，DB 零改动；恢复代码后 `/api/dsh/tasks` 立刻又能读到那 54 行。
 - **线上遗留**：deploy.sh 不删远端文件，`/root/kirikobot/KirikoBot/` 会留下 `dsh_client.py`(16,475 B)、`dsh_deliver.py`(5,831 B)、`dsh_plugins.py`(1,186 B)，容器里 `/usr/bin/dsh` 也还在。本轮不清理（禁止 rebuild），另记一笔等镜像重建时一起清。
@@ -515,54 +515,37 @@
 - 不改 `--cov-fail-under`。
 - 本轮不动 Dockerfile 里的 node/dsh（`Dockerfile:3–10/20–22`，禁止 rebuild），也不手删线上遗留文件。
 
-### R21 · 语音/搜索/成本下线后：提示词里还在教模型调不存在的工具（位置清单）
+### R21 · 语音/成本下线后的提示词清理（§A/§C 已完成；§B 搜索保留，已取消）
 
-**状态**：待开工（Ren 执行删除；本条只给位置和口径，不改代码） · **成本**：小
+**状态**：§A 已完成（`#111` `3ada552`，已上线）；§C 已完成（随 `#111`）；§B **已取消**（2026-12-19 决定：网页搜索保留，走 DeepSeek）。**本条不再派活。** · **成本**：0（未改代码）
 
-**背景**：用户决定把**语音、联网搜索、成本计算**一起下线。语音只有一段「教它发语音」，删掉即可；搜索不止一段——persona 里还剩两句半在暗示「能查」，不重写就是教模型调一个不存在的工具。成本在 persona 里**零承诺**，要动的是面板链路，外加一个容易误伤的邻近功能（`check_balance` 余额查询），见 §C。
+**背景**：原清单按「语音、联网搜索、成本一起下线」写，12-19 核对后只有语音与成本成立，搜索保留。下面是完成记录 + 取消原因；位置信息只作条件参考。
 
-**A. 语音（send_voice）**
+**A. 语音（send_voice）——已完成（`#111` 已删并上线）**
 
-- 唯一直接教模型发语音的地方：`KirikoBot/prompt_builder.py:198-205`（【有时候你会直接说话】整节，含 `send_voice` 调用指引、音色、私聊例外）。Ren 删这段。
-- **删完之后 persona 没有第二处暗示能发语音**（已逐字核对）：
-  - `prompt_builder.py:66`「洗澡的时候会唱歌」、`:51`「每次打电话」= 生活事实，不是能力声明，保留；
-  - `:129`「哼」= 语气词；`:203`「私聊里不合适发语音」在被删块内；
-  - 全 `PERSONA` 无「说不出话/用声音/念给你/说给你听/嗓子」类措辞（grep 为空）。
-- 但有一处会把「语音」重新说给模型听：`feature_gate.py:42` 的 `voice` 开关 + `:76` 的 `send_voice` 映射。任一作用域把它关掉，`prompt_builder.py:686-695` 就会注入「已关闭以下功能：语音回复」。目前 `feature_settings` 7 行里 0 命中该键，线上暂未触发；开关一删即消失。
-- 其余非提示词残留：`ai_tools_list.py:202-237`（schema）、`:315`、`:337`（装配）；`ai_tools.py:1317-1400`（VoiceTool 整类，`:1391-1398` 是音色回退）；`main.py:160` `:208` `:222-223`；`config.py:186-193`（`VOICE_ENABLED` / `VOICE_DEFAULT_CHARACTER`）；`llbot_client.py:445-484`（`get_ai_characters` / `send_ai_voice`）；`tts_service.py` / `tts_engine.py`（本来就没人 import，见 R16）。
+- `prompt_builder.py` 的【有时候你会直接说话】整节（原 `:198-205`）**已删除**；`grep -n "send_voice" KirikoBot/prompt_builder.py` = 0，`tts_service.py` / `tts_engine.py` / `tests/test_voice.py` 在 main 上已不存在。
+- 连带清理也已上线：`feature_gate` 的 `voice` 开关与映射、`config.VOICE_*`、`ai_tools.VoiceTool`、`main.ROUTES` / `SELF_CONTAINED_TOOLS` 的 `send_voice` 均无残留（`grep -n "VOICE\|send_voice"` 在 `prompt_builder.py` / `feature_gate.py` / `config.py` / `main.py` / `ai_tools.py` 全为 0）。
+- 唯一保留：`llbot_client.py:210-212` 的 `MessageBuilder.record`（OneBot `record` 音频）——音乐点歌在用（`ai_tools.py:776`），不是 AI 语音工具，**别当残留删**。
+- persona 生活行（`prompt_builder.py:51/66/129` 打电话、洗澡唱歌、语气词「哼」）不是能力声明，保留。
 
-**B. 联网搜索（web_search）**
+**B. 联网搜索（web_search）——已取消：搜索保留，走 DeepSeek**
 
-- 提示词里**真正会误导模型**的两处：
-  - `prompt_builder.py:146`：「遇到不懂的就说不懂，不硬装；**可以顺手查一下再回，查不到就说查不到**」——删掉工具后这就是「我帮你搜」的承诺。必须**改写**（建议：「不硬装，不知道就说不知道，别说自己刚查过」）。
-  - `prompt_builder.py:625`：「**功能类**工具（搜索/塔罗/点歌这些）」——点名了一个不存在的工具。改成「塔罗/点歌」，或干脆不点名。
-- 轻度、可改可不改：`prompt_builder.py:255`「工具返回的内容要当成『你自己刚查到的』」——「查到的」还能泛指工具结果，但和搜索语义贴得近，建议改成「工具给你的结果」。
-- 工具描述里的连带：`ai_tools_list.py:54`（sticker 描述）写「新闻/天气/搜索/塔罗等」——**天气早删了还留着**，是同类漏项的先例；这次顺手去掉「搜索/天气」。
-- 随工具一起删：`ai_tools_list.py:32-46`、`:300`、`:322`；`ai_tools.py:180-241`（WebSearchTool，`:223-231` 是它自己的综合回答 prompt）；`web_search.py` 整文件；`main.py:66` `:134-135` `:194` `:215`；`feature_gate.py:34` `:67`。
-- 建议补一句「查不了就说查不了」：工具没了、用户又问最新资讯时，只留「不知道就说不知道」会答得很生硬，也容易顺口编成「我刚查了」。
+- 12-19 决定：网页搜索仍由 DeepSeek 承担；`web_search` 在册（`AiTools().ai_tools()` **19** 个工具，`ai_tools_list.py:33` + 装配 `:264/:285`），线上用过 367 次。原清单里「删工具 / 改写 persona」**不要执行**。
+- 原定位是准的，留作条件参考：`prompt_builder.py:146`「可以顺手查一下再回」、`:617`「功能类工具（搜索/塔罗/点歌这些）」——**现在都与工具在册一致，是正确表述**。
+- 反向提醒（Ren 指出）：把「搜索」从「功能类工具」括号里摘掉，等于告诉模型「搜索不算功能类工具」，同时又给它 search schema，自相矛盾，比不改更糟。
+- **若将来真决定下线搜索**，才执行：改 `:146`（「不知道就说不知道，别说自己刚查过」）、`:617` 去「搜索」、`:247` 可改可不改；同步 `ai_tools_list.py:32-46/300/322`、`ai_tools.py:180-241`、`web_search.py`、`main.py:67/140-141/199/219`、`feature_gate.py` 两项，并新增 `tests/test_voice_search_removed.py` 守护。
 
-**C. 成本计算（两义，先确认口径）**
+**C. 成本计算——已完成（随 `#111`）**
 
-- persona 侧**零承诺**：全文没有「算钱/花费/成本」能力声明；`prompt_builder.py:71`「记账 App 装了三个…月底看余额」是生活细节，不是工具能力，**保留**。
-- 若指面板「AI 用量与成本」：`config.py:106-110` 峰谷价；`database_manager.py:1556-1572` `estimate_cost_usd`、`:1581-1672` `get_ai_metrics` 的 `cost_usd` 汇总；`main.py:1482-1490` `/api/ai/metrics`；`static/js/app.js:31` `:1633` `:1673` `:1697` `:1715`；`README.md:88`；`ai_metrics.py:1` 注释。**与 persona 无关**，删了不影响提示词。
-- 若指 `check_balance`（余额查询，容易和「成本」混）：它是**在用**的工具（线上 127 次），提示词里也没有承诺。真要删，位置是 `ai_tools_list.py:87-91`、`main.py:200` `:218`、`feature_gate.py:37` `:71`、`balance_service.py`、`README.md:71`。**建议先别删**，等用户确认「成本计算」是不是指它。
-- 数据面：近 90 天群消息 `成本` 50 条、`花了多少` 6 条；抽样 15 条全是群友聊项目/养宠成本，**不是让机器人算账**。所以成本没有用户可感知的对话需求，删面板页对聊天零影响。
+- `AI_PRICE_*`、`estimate_cost_usd` 已从 `config.py` / `database_manager.py` 删除；`app.js:1625` 留了 `cost_usd` 可能缺字段的兼容注释；persona 本来零承诺（`prompt_builder.py:71` 是生活细节，保留）。
+- `check_balance`（余额查询）**没删**，已按 12-18 决定改成能力开关保留；别把它当成本功能一起删。
 
-**影响面**：删干净后模型不再假装能搜、能发语音；留着 `prompt_builder.py:146` 和 `:625`，模型会在群里说「我查一下」，然后调一个不存在的工具，回退文案又把「查不到」演成事实错误。
+**影响面**：无待执行项。本条现在的价值是记录「哪些做过、哪些不要做」，以及下面的教训。
 
-**验收标准**
+**教训（比清单本身值钱）**
 
-- `grep -rn "send_voice" KirikoBot/` 只剩 llbot/config 层能力（或一并删）；`grep -n "搜索\|send_voice\|发语音" KirikoBot/prompt_builder.py` 只剩 `read_context` 语义的「查」（`:650` `:660`），无「搜索 / 查一下」。
-- `python3 -c "import main; assert not {'send_voice','web_search'} & set(main.ROUTES)"` 通过。
-- 新增 `tests/test_voice_search_removed.py`，照 `tests/test_feature_removal.py` 钉住：工具名不在 schema / ROUTES / SELF_CONTAINED / FEATURE_KEYS，`PERSONA` 不含 `send_voice`、`查一下`。
-- `python3 -m pytest tests/ -q` 全绿；线上冒烟问「帮我搜下今天天气」→ 明确说搜不了，不出现「我查一下」；再问「上次谁说的…」走 `read_context` 正常。
-
-**风险**
-
-- 删 `prompt_builder.py:146` 整句会连「遇到不懂的就说不懂」一起丢，要**改写不是删除**。
-- `tests/test_progressive_temper.py:136` 用 `【有时候你会直接说话】` 当【怎么说话】的结束边界，`:142-166` 整个 `TestVoiceIsInThePersona` 也要删；漏改会 `ValueError`，不是普通测试失败。
-- 搜索是**在用功能**（`tool_usage` 367 次，最近 2026-12-17），下线前确认用户接受「问最新资讯只能回不知道」；否则那句「查不了」会变成高频体验落差。
-- `feature_gate.py` 里 `voice` / `web_search` 只删一半（DEFS 删了、TOOL_FEATURE 没删）不会报错，只会静默失效，两边要同 PR。
+- 凡以「某功能已砍」为前提的清单，落笔前必须在 `origin/main` 上验：`grep` 工具注册表 + `python3 -c "from ai_tools_list import AiTools; print(len(AiTools().ai_tools()))"`，不能拿几轮前的对话或记忆当事实。
+- 本轮行号对、前提错：R21 因此重写；`#111` 的语音/成本部分恰好做对了，但搜索那半若执行会删掉在用功能（Ren 拦下）。
 
 ---
 
@@ -572,9 +555,9 @@
 
 **证据**
 
-- `grep -rn "innerHTML\|textContent" tests/`（排除 `__pycache__`）**全仓只命中 1 行**：`tests/test_dsh_task_detail.py:101`，属于 `:91` 的 `TestDshDetailFrontendSafety`。这个类只有 2 条测试（`:99` `test_user_content_is_written_with_textcontent`、`:105` `test_rows_use_event_delegation_not_inline_onclick`），都是直接读 `static/js/app.js` 断言前端写法。
-- 它随 R20 前端一起删（Yui `14e3ba6` 删掉这两条断言，理由「测的对象被删了」）→ 删完后**没有任何测试再碰 `innerHTML` / `textContent`**。
-- 但渲染面还在：`static/js/app.js` 有 **54 处 `innerHTML`**，其中整页渲染 16 处 `mc.innerHTML = await xxxHTML()`（`:76-91`），动态拼接还有 `:289`（日志）、`:1084`（设置页）、`:1503`（发言回看）等；`esc()` 定义在 `:100`，全文件 100 次调用。`templates/` 里 0 处 `innerHTML`，所以范围就是 `app.js` 一个文件。
+- **2026-12-18（`#113` 前）**：`grep -rn "innerHTML\|textContent" tests/` 全仓只命中 1 行 `tests/test_dsh_task_detail.py:101`，属于 `TestDshDetailFrontendSafety`（2 条，`:99`/`:105`，直接读 `app.js` 断言前端写法）。
+- 它随 R20 前端一起删（Yui `14e3ba6`）→ **2026-12-19 main `c291d1b` 上 `grep -rn "innerHTML\|textContent" tests/` = 0**：没有任何测试再碰 `innerHTML` / `textContent`。
+- 但渲染面还在：`static/js/app.js` 有 **52 处 `innerHTML`**（2026-12-19），其中整页渲染 15 处 `mc.innerHTML = await xxxHTML()`，动态拼接还有日志、设置页、发言回看等；`esc()` 定义在 `:98`，全文件 74 次调用。`templates/` 里 0 处 `innerHTML`，所以范围就是 `app.js` 一个文件。
 - 结论：**纪律靠人自觉，不靠测试锁**。这次不是回归，是把弱点从「有一处覆盖」变成「零覆盖」。
 
 **影响面**：后端返回的群名、昵称、聊天内容、LLBot 报错、牌名等一旦进 `innerHTML` 没走 `esc()`，就是面板 XSS。面板能删群、往所有群推消息、驱动 QQ 号（R02 的权限面），一次注入等于管理员会话被借用。DSH 页面字段最多（任务参数/结果），它删掉反而少一块高危面，但**其它页面从此没人看**。
@@ -630,12 +613,12 @@
 - 失败构成：ConnectionError 47、503×3、ReadTimeout 1、522×1、ChunkedEncodingError 1，**0 次 429**。全是上游抖动，不是本地排队或线程耗尽。
 - 结论：**Go 不解决并发**。省下的是每请求毫秒级 CPU，藏在 1.1–1.5s 的上游延迟里；线程换 goroutine 不会让任何一条回复变快。真正的上限是上游（DeepSeek 延迟 / Gemini 5 rpm），换语言不动它。
 - 反证条件：出现「同秒 >12 个在飞」「429/超时随流量线性上升」「日志显示 submit 后等线程」，才说明本地是瓶颈。目前 3 个月 0 条。
-- 附带：若以后切 `AI_PROVIDER=antigravity`，并发上限**设计上就是 1**（`antigravity_provider.py:50` 模块锁 + 每次起 localharness 子进程 RSS 150MB+），Go 更帮不上。
+- 附带：主链路 Gemini 免费档本身是 **5 次/分钟**（`gemini_provider.py:1-10`）；若改走可选的 `AI_PROVIDER=antigravity`，并发上限**设计上就是 1**（`antigravity_provider.py:50` 模块锁 + 每次起 localharness 子进程 RSS 150MB+）。Go 对这两条都帮不上。
 
 #### R23.3 重写成本的大头：测试背后的踩坑规则
 
-- 规模：后端 14,652 行 / 30 模块 / 93 个 DB 方法 / 18 个工具；测试 13,833 行、2,069 条 assert、当前收集 1,197 条（60 文件；**你说的 1,193 是删完 dsh/voice/web_search 的数**）。测试行数 ≈ 代码的 **0.94 倍**。
-- **53/59 个测试文件直接 `import` 应用模块**（只有 6 个是纯 HTTP/契约），Go 版不能复用，只能按规则重写。
+- 规模：后端 **2026-12-18 基线** 14,652 行 / 30 模块 / 93 个 DB 方法；`#111` 后工具 **19 个**（`AiTools().ai_tools()` 实测）。测试：**2026-12-18 基线** 13,833 行 / 2,069 assert / 1,197 collected（60 文件）；**2026-12-19 main `c291d1b`** 14,894 行 / 2,225 assert / **1,272** collected（61 文件）。测试行数约为代码的 **1.02 倍**。
+- **55/61 个测试文件直接 `import` 应用模块**（2026-12-19 main；只有 6 个是纯 HTTP/契约），Go 版不能复用，只能按规则重写。
 
 | 规则 | 载体（文件:条数） | 怎么来的（为什么不能丢） |
 |---|---|---|
@@ -665,7 +648,7 @@
 - 阻塞点：LLBot 只配一个 webhook（`llbot_config/config_1954283072.json:67` → `http://kirikobot:5000`）。影子要前置 relay（nginx 或 Go 小代理）fanout；改 webhook 要动 llbot 配置并重启（掉线风险，放低峰）。
 - 影子必须全局 DRY_RUN：出站全 stub（文字/图片/文件/语音/撤回）、DB 写走快照副本、scheduler 不启动、塔罗日限不消耗、affection/judge 不落库、记忆摘要不生成。否则双跑 = 双回复 / 双好感 / 双提醒。
 - 比对分四层：① 工具名 + 参数（归一化后精确比）② 发送条数 / 分段（splitter 是纯函数）③ 落库行 / 字段 / 增量 ④ 文本抽 100 条做 LLM judge + 人工抽检。延迟和 token 只记录不判定。
-- 样本量：近 30 天 1,239 轮（中位 37/天、峰值 104/天），工具轮只占 **4%**（50/1239）。要证「行为差异 ≤1% 且 0 次」、95% 置信，n≈300（rule of three）；要覆盖场景建议 **≥800 轮**：500 轮自然分层（群/私聊/引用/图片/空消息/连续追问）+ 200 轮强制工具（18 个各 ≥10）+ 100 轮长回复（>50 字，专测 splitter）。
+- 样本量：近 30 天 1,239 轮（中位 37/天、峰值 104/天），工具轮只占 **4%**（50/1239）。要证「行为差异 ≤1% 且 0 次」、95% 置信，n≈300（rule of three）；要覆盖场景建议 **≥800 轮**：500 轮自然分层（群/私聊/引用/图片/空消息/连续追问）+ 200 轮强制工具（19 个各 ≥10）+ 100 轮长回复（>50 字，专测 splitter）。
 - 成本：按 chat 均值 6,957 prompt / 140 completion token，**1,000 轮 ≈ $0.53**（off-peak 默认价），裁判 <$10。钱不是问题，搭 harness 才是。
 - 时长：离线回放 1–2 天先跑通；自然流量 500 轮 ≈ **13 天**（37/天），再镜像 7 天。切流按 `group_id` 白名单先切 1 个测试群，回滚 = 改 relay 路由（30 秒），不动 LLBot。
 - 验收门槛：800 轮 0 条工具/分段/落库差异；文本 judge 非劣效（Go 不低于 Python −5%）；影子期 prod 无新增 5xx/OOM；回滚演练 1 次成功。
@@ -677,7 +660,7 @@
 - 镜像里为 lxml 装了 `gcc / libxml2-dev / libxslt-dev`（`Dockerfile:3-10`），可随 lxml 一起走；Go 版 distroless 不带编译链。
 - 部署：现在 rsync `.py` + 禁 rebuild；Go 是编译一次扔一个二进制，回滚 = 换二进制，无 pip/venv。
 - **但这些大半也能在 Python 侧治**：删无用依赖与 tts 死代码（R16）、锁 requirements、多阶段镜像、DSH 拆层。做完之后，Go 的工程收益只剩「单二进制 / 构建确定性 / 冷启动」，值不值看团队 Go 熟练度。
-- 反方向成本：Antigravity SDK 是 **Python-only**（`antigravity_provider.py:1-40`），每次起 localharness 子进程 RSS 150MB+；仓库已合并（`b91ccf0`），线上 `AI_PROVIDER` 未设 = deepseek。若以后切 antigravity，Go 版要么带 Python sidecar（单二进制和内存收益一起没），要么重写 Gemini 调用 + 工具循环（新风险面）。**Go 重写和 Antigravity 迁移是互斥方向，先定这条。**
+- 反方向成本：主链路现在走 **Gemini 的 OpenAI 兼容 HTTP**（`gemini_provider.py`，`requests` 直连，无 SDK），Go 可以直接实现，不再是阻塞项；只有可选的 `AI_PROVIDER=antigravity` 仍是 Python-only SDK（`antigravity_provider.py:1-40`，每次起 localharness 子进程 RSS 150MB+）。若要把 antigravity 留作回滚路径，Go 版要么带 Python sidecar（单二进制/内存收益一起没），要么放弃该路径。**先定 provider 路线，再定 Go。**
 
 #### R23.6 建议（ROI 顺序）
 
@@ -701,7 +684,7 @@
 | 用本地 `robot.db` 覆盖线上库 | **否决** | 本地是 10-18 的 21.9 MB，线上是 11-13 的 32.8 MB；只能单向从线上只读导出副本 |
 | 阶段 2 首批 R01/R02/R03 | **采纳** | 三个独立小 PR、都能单测、不互相依赖；R04 动挂载，单独一批 |
 | R19 分句回归修在 splitter，而不是要求模型改回句号 | **已采纳** | 模型改用换行断句是自然演化；让模型回退会牺牲排版，且在提示词里加硬规则会继续漂。改 splitter 的边界判定更稳、可单测 |
-| DSH 超级大脑整体下线（R20），工具 20→18 | **已采纳** | 线上已休眠（最后任务 11-14，之后无新行）；迁移后新 provider 无文件写工具，`last_artifact:*` 无生产者，`send_file` 只剩道歉；DB 表/列/54 行历史与 `app_state` 键全留，只回滚代码 |
+| DSH 超级大脑整体下线（R20），工具 20→17（`#111` 后） | **已采纳** | 线上已休眠（最后任务 11-14，之后无新行）；迁移后新 provider 无文件写工具，`last_artifact:*` 无生产者，`send_file` 只剩道歉；DB 表/列/54 行历史与 `app_state` 键全留，只回滚代码 |
 | 移除 DSH 时把 `tool_usage` 的 6 个可观测列一起删掉 | **否决** | SQLite 删列要重建表，风险大于收益；列有默认值，留着的成本是 0，回滚还要用 |
 | 现在就 Go 重写主逻辑 | **暂缓** | 2.84GB 里 1.76GB 是 DSH，砍完 Go 边际只有 ~460MB 镜像 / 50–80MB 内存；并发实测峰值 6 个在飞（线程池 12），无排队证据；13.8k 行测试、53/59 文件直连内部 API，重写等于把线上事故规则重踩一遍。先做 R20 + 依赖瘦身，再用 ≥800 轮回放决定 |
 
