@@ -42,21 +42,48 @@ class Config:
         os.getenv("MUSIC_AUDIO_BASE_URL") or "http://kirikobot:5000"
     ).rstrip("/")
 
-    DEEPSEEK_API: Final[str] = os.getenv("DEEPSEEK_API") or "https://api.deepseek.com/chat/completions"
-    DEEPSEEK_TOKEN: Final[str | None] = os.getenv("DEEPSEEK_TOKEN")
+    # AI 端点用厂商无关的名字：换一家 OpenAI 兼容网关只改 .env，代码不动。
+    # 线上 .env 仍是 DEEPSEEK_* 四个旧名，所以新变量缺省时回落到旧名。
+    AI_BASE_URL: Final[str] = (
+        (os.getenv("AI_BASE_URL") or "").strip()
+        or os.getenv("DEEPSEEK_API")
+        or "https://api.deepseek.com/chat/completions"
+    )
+    AI_API_KEY: Final[str | None] = (
+        (os.getenv("AI_API_KEY") or "").strip()
+        or os.getenv("DEEPSEEK_TOKEN")
+        or None
+    )
     # ── Model ─────────────────────────────────────────
     # DeepSeek V4.1 Flash (API model name `deepseek-flash`). V4.1 Flash tops
     # the retired V4 Pro / V4 Flash / V4 Flash Vision Exp models and is
     # natively multimodal, so it is the single model used across the bot.
     # Override with DEEPSEEK_MODEL in .env without touching code.
-    DEEPSEEK_MODEL: Final[str] = os.getenv("DEEPSEEK_MODEL") or "deepseek-flash"
-    # Thinking effort for the requests that DO enable thinking mode
-    # (low / high / max). The API defaults to `high`, whose invisible
-    # reasoning tokens dominate chat latency; `low` keeps tool selection
-    # good enough while roughly halving the time to reply.
-    # Background calls (vision, judge, profiling) pass
-    # thinking: disabled explicitly and are unaffected by this setting.
-    DEEPSEEK_REASONING_EFFORT: Final[str] = os.getenv("DEEPSEEK_REASONING_EFFORT") or "low"
+    AI_MODEL: Final[str] = (
+        (os.getenv("AI_MODEL") or "").strip()
+        or os.getenv("DEEPSEEK_MODEL")
+        or "deepseek-flash"
+    )
+    # 思考档位（low / high / max），只在「这一轮确实要思考」时下发。
+    # 它是档位不是开关：思不思考由 provider 的 thinking 开关决定
+    # （见 ai_capabilities.supports_thinking_toggle）。所以这个值只管主对话
+    # 的档位，vision / judge / profile / summary 一律显式关思考，与它无关。
+    # 反过来：后端没有 thinking 开关时，客户端只能不下发思考参数、落到服务端
+    # 自己的默认档，这一点从这里保证不了，只能靠能力位显式声明。
+    AI_REASONING_EFFORT: Final[str] = (
+        (os.getenv("AI_REASONING_EFFORT") or "").strip()
+        or os.getenv("DEEPSEEK_REASONING_EFFORT")
+        or "low"
+    )
+
+    # ── 旧变量名（deprecated，只读别名）────────────────
+    # 值永远等于上面四项。留着的唯一原因是仓库里还有调用方没迁完
+    # （balance_service / web_search / dsh_client）；新代码一律用 AI_*。
+    # 这样只设 AI_BASE_URL 时，老调用方也不会继续打旧地址。
+    DEEPSEEK_API: Final[str] = AI_BASE_URL
+    DEEPSEEK_TOKEN: Final[str | None] = AI_API_KEY
+    DEEPSEEK_MODEL: Final[str] = AI_MODEL
+    DEEPSEEK_REASONING_EFFORT: Final[str] = AI_REASONING_EFFORT
 
     # ── AI provider ───────────────────────────────────
     # 调用层可切两个后端：deepseek（默认，OpenAI 兼容 HTTP）和 antigravity
@@ -221,7 +248,9 @@ class Config:
             "ROBOT_QQ": cls.ROBOT_QQ,
             "ONEBOT_API": cls.ONEBOT_API,
             "ONEBOT_TOKEN": cls.ONEBOT_TOKEN,
-            "DEEPSEEK_TOKEN": cls.DEEPSEEK_TOKEN,
+            # AI_API_KEY 是 AI_API_KEY → DEEPSEEK_TOKEN 的合并结果：两个名字
+            # 配其中一个都算配好了，切换变量名时不会把服务卡在启动。
+            "AI_API_KEY（或 DEEPSEEK_TOKEN）": cls.AI_API_KEY,
         }
         missing = [k for k, v in required.items() if not v]
         if missing:

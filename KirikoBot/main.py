@@ -30,6 +30,7 @@ from affection_service import AffectionService
 from balance_service import BalanceService
 from ai_tools_list import AiTools
 from config import Config
+import ai_capabilities
 import ai_metrics
 import dashboard_auth
 from chat_history import load_history, save_turn
@@ -91,6 +92,11 @@ MAX_WEBHOOK_BODY = 1 * 1024 * 1024
 app.config["MAX_CONTENT_LENGTH"] = MAX_WEBHOOK_BODY
 app.register_blueprint(llbot_bp)
 dashboard_auth.init_app(app)
+
+# 启动时打一行当前后端。必须放模块级：容器 CMD 是
+# `waitress-serve main:app`，这时 __name__ 不是 "__main__"，写在下面那个块里
+# 永远不会执行。静默回落是 11-24 那次最难查的地方，这行是唯一的对照点。
+logger.info("%s", ai_capabilities.startup_line())
 
 # ── Sticker battle state (must be before services that reference it) ──
 _battle_lock = threading.Lock()
@@ -689,7 +695,7 @@ def main_logic(robot: RobotServer) -> None:
             logger.info("Group chat with %s (%d tools)", robot.user_name, len(active_tools))
 
         ai = AiServer(system_prompt, user_text, history, active_tools,
-                      model_type=Config.DEEPSEEK_MODEL, thinking_type="enabled")
+                      model_type=Config.AI_MODEL, thinking_type="enabled")
         ai.group_id = robot.group_id or ""   # metrics attribution
         # antigravity provider 在 Agent 内部跑工具循环，需要 robot / ROUTES；
         # deepseek 路径不读这些字段，行为不变。测试里的替身没有这个方法。
@@ -726,7 +732,11 @@ def main_logic(robot: RobotServer) -> None:
                     logger.debug("tool chain record failed", exc_info=True)
 
         final_text = ""
-        if tool_calls:
+        # 真正被执行过的工具数。不能拿 `bool(tool_calls)` 当「这轮已经回应过」：
+        # 模型调的工具可能根本不在 ROUTES 里（功能开关关掉、后端不支持），
+        # 那种调用什么也没发出去，兜底必须照常兜。见下面 handled 那一行。
+        ran_tool = False
+        if tool_calls and ai_capabilities.current().supports_tools:
             tc_list = tool_calls if isinstance(tool_calls, list) else [tool_calls]
             follow_up_tcs: list[dict[str, Any]] = []
 
@@ -734,8 +744,23 @@ def main_logic(robot: RobotServer) -> None:
                 fn = tc.get("function", {}).get("name", "")
                 handler = ROUTES.get(fn)
                 if not handler:
+                    # 模型调了没挂上去的工具。既不能像以前那样静默 continue
+                    # ——这一轮唯一的调用被吞掉就是「用户什么都收不到」，
+                    # 也不该假装成功：按协议回一条 tool_result 说明不可用，
+                    # 让它用文字收尾，follow_up 这一步同时保证有人说话。
+                    logger.warning(
+                        "Model called unavailable tool %r (not in ROUTES); "
+                        "answering with a tool error instead of dropping the turn", fn,
+                    )
+                    ai.add_tool_result(
+                        tc.get("id", ""),
+                        f"工具 {fn} 当前不可用（功能未开启，或当前 AI 后端不支持工具调用）。"
+                        "不要重试它，直接用文字回答用户。",
+                    )
+                    follow_up_tcs.append(tc)
                     continue
 
+                ran_tool = True
                 # Affection bonus for tool engagement
                 if "affection" not in disabled:
                     try:
@@ -791,7 +816,7 @@ def main_logic(robot: RobotServer) -> None:
         # thinking model can spend its whole budget on reasoning and return no
         # content at all. Self-contained tools have already replied for the
         # turn, so they are exempt.
-        handled = bool(tool_calls) or bool(provider_calls)
+        handled = ran_tool or bool(provider_calls)
         if not final_text and not handled:
             final_text = filler_for(robot.msg)
             logger.warning("Model returned no text; sending a filler line instead")
@@ -858,7 +883,7 @@ def status():
     except Exception:
         logger.debug("main.status 忽略了异常", exc_info=True)
     uptime_sec = int(time.time() - _start_time)
-    return jsonify({"ok": True, "model": Config.DEEPSEEK_MODEL, "thinking": "enabled",
+    return jsonify({"ok": True, "model": Config.AI_MODEL, "thinking": "enabled",
                     "tools": len(tools_def.ai_tools()), "groups": len(_seeded_groups),
                     "uptime": uptime_sec,
                     "scheduler": scheduler._running, "stickers": sticker_count})

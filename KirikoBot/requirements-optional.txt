@@ -1,0 +1,8 @@
+# 可选依赖：默认不装，不进生产镜像。
+# 装了也不影响默认的 deepseek 路径（AI_PROVIDER 没开就不会导入它）。
+#
+# Antigravity SDK 会拉起 localharness 子进程（RSS 126–163MB），服务器内存紧张，
+# 所以单独放这里。切换步骤见 docs/ai-provider-switch.md：
+#     pip install -r requirements-optional.txt
+#     AI_PROVIDER=antigravity（外加 GEMINI_API_KEY）
+google-antigravity==0.1.24
