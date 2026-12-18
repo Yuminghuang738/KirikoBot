@@ -1,6 +1,6 @@
 # KirikoBot 改进 Backlog（第一轮）
 
-> 维护：Hina（策划）· 最后更新 2026-11-14 · 首轮基线 commit `8170c65`；R19 追加时 main `8aad829`
+> 维护：Hina（策划）· 最后更新 2026-12-18 · 首轮基线 commit `8170c65`；R19 追加时 main `8aad829`；R20 追加时 main `a364dcd`
 > 本文件是本阶段（诊断与提案）的唯一产出，仓库代码零改动。
 > 排序原则：先按严重度（P0 安全/数据丢失 > P1 用户可感知 > P2 维护性），同档按修复成本从低到高。
 > 证据来源：本地代码与测试、`eval/out/` 30 份历史结果、线上只读查询（docker logs/ps/stats、robot.db `mode=ro`）、Aya 安全审计复现、Ren 覆盖率与部署实测。数据截至 2026-11-13 17:30（线上 DB 到 17:25）。
@@ -38,6 +38,7 @@
 | 17 | R17 | 文档漂移：测试数 621/681/694 三个数字，部署步骤与现实相反 | P2 | 小 | 待采纳 |
 | 18 | R18 | eval 结果停在 10-31，之后人格与断句大改；线上群背景开关与 eval 配置不一致 | P2 | 中 | 暂缓（先做 R09/R16 再测） |
 | — | R19 | 长回复分句回归：换行断句被 splitter 忽略，25/30 条整段发送 | P1 | 小 | 已采纳（阶段 5 修复中） |
+| — | R20 | 移除 DSH（超级大脑）桥接：工具 20→18，代码深删、数据全留 | P1 | 中 | 待开工（等 Antigravity 迁移合并部署） |
 
 ---
 
@@ -212,7 +213,7 @@
 
 ### R08 · 「超级大脑」页 3085 白屏：端口没监听、`web_token` 从不返回
 
-**状态**：待采纳 · **成本**：小
+**状态**：作废（2026-12-18 随 R20 整体下线，页面与 `/api/dsh/*` 一并移除；不再修 3085） · **成本**：小
 
 **证据**
 - `docker-compose.yml:62` 映射了 `3085:3085`，但容器内没有进程监听；Aya `curl localhost:3085` → `000`（连接失败）。
@@ -338,7 +339,7 @@
 
 ### R14 · `/tmp/dsh_run_debug.log` 无轮转、含任务原文
 
-**状态**：待排期 · **成本**：小
+**状态**：作废（2026-12-18 随 R20 下线：`dsh_client.py` 整文件删除，写日志的代码不存在了） · **成本**：小
 
 **证据**
 - `KirikoBot/dsh_client.py:226`：`with open("/tmp/dsh_run_debug.log", "a") as f:`，每次任务追加原文，没有大小上限/轮转。
@@ -469,6 +470,48 @@
 **不做**
 - 不改模型提示词逼它输出句号；不恢复旧的「按句号切」逻辑；不在发送层做字符数截断。
 
+### R20 · 移除 DSH（超级大脑）桥接：工具 20→18，代码深删、数据全留
+
+**状态**：待开工（顺序钉死：Ren 的 Antigravity 迁移 PR 合并部署完，再开移除 PR；两件都改 `main.py` 和 `ai_tools_list.py`，同时开必冲突） · **成本**：中
+
+**分工**：后端 Ren（Python、路由、工具注册、测试）；前端 Yui（`dashboard.html` 侧栏、`app.js:1783–1979` DSH 段、`app.css:1198–1231`）。两边合到一个 PR 前先各自跑通。
+
+**证据**（main `a364dcd` 只读排查 + 线上只读核对，2026-12-18）
+- **线上已休眠**：`tool_usage` 里 `dsh_agent` 共 **54 行**，最后一条 `2026-11-14 19:44:36`，之后一个多月零新行（45 条旧 `status=''` 为 11-08~11-12，9 条 `ok` 为 11-14）；容器内 `docker exec kirikobot ps aux | grep [d]sh` = **0**。移除对用户当下零影响，属清死代码。
+- **代码面**：`dsh_client.py` 378 行、`dsh_deliver.py` 151 行整文件；`dsh_plugins.py` 32 行（untracked，已在 `.git/info/exclude`）；`ai_tools.py:1402–1528` `DshAgentTool`；`ai_tools_list.py:238–254` schema + `:316` + `:338`；`main.py` 55 处引用（`:27/:161/:209/:225` 接线、`:731–732` 特判、`:102–122` 启动扫描+sweep、`:1578–1818` 四个 `/api/dsh/*` 路由 241 行）；`config.py:162–172` 6 个 `DSH_*`；`feature_gate.py:43/:77`；前端 `app.js:34/:88` + `:1783–1979`（197 行，到文件尾）、`app.css:1198–1231`（22 条 `.dsh-*`）、`dashboard.html:43`。
+- **测试面**：8 个 dsh 文件共 **60 条**（bridge 7 / console 4 / deliver 10 / guardrails 7 / status 2 / task_detail 7 / tool_integration 7 / stage7 16）。
+- **send_file 已无产物来源**：`last_artifact:*` 全仓库只有两处写（`dsh_deliver.py:109/111`、`ai_tools.py:1484/1487`）；7 条历史 `send_file` 调用**全部**是 `file_path:"last"`（id 1859–1884，11-08 当晚）。`robot_server.send_file` 的三个调用者全在待删范围内（`dsh_deliver.py:105`、`ai_tools.py:1479`、`ai_tools.py:1580`）。
+- **新 provider 不会补上**：迁移后 `enabled_tools=[]`，内置 11 个工具全关（Aya 实测 `resolve_active_tools` → `set()`），没有文件写工具，`last_artifact:*` 不会再有生产者。
+
+**影响面**
+- 工具 **20 → 18**：`dsh_agent`、`send_file` 一起下线。提示词 `prompt_builder.py:132–133` 必须**重写**而非只删——现有句子是「平时复杂任务一律调用 dsh_agent，绝不推脱」，删了工具还留着这句，模型会去调一个不存在的工具。
+- **DB 全留、只停写**：`tool_usage` 表与 6 个列（`duration_ms/status/session_key/session_recovered/queue_wait_ms/error`）保留，54 行历史保留（只从 UI 消失，行还在）；`app_state` 的 `dsh_session:*`×7、`dsh_delivered:*`×2 保留给回滚；`database_manager.py:339–344` 的 ALTER 块**不动**，只删 `start_dsh_task`/`finish_dsh_task`/`mark_stale_dsh_tasks_interrupted` 三个方法。
+- **回滚**：纯代码 revert + 部署快照，DB 零改动；恢复代码后 `/api/dsh/tasks` 立刻又能读到那 54 行。
+- **线上遗留**：deploy.sh 不删远端文件，`/root/kirikobot/KirikoBot/` 会留下 `dsh_client.py`(16,475 B)、`dsh_deliver.py`(5,831 B)、`dsh_plugins.py`(1,186 B)，容器里 `/usr/bin/dsh` 也还在。本轮不清理（禁止 rebuild），另记一笔等镜像重建时一起清。
+
+**验收标准（移除 PR 的 checklist，Aya 逐条对）**
+0. **两栏拆分（12-18 前后端边界）**：
+   - **Ren（后端）**：删 `dsh_client.py`/`dsh_deliver.py`、`DshAgentTool`/`SendFileTool`、工具注册与 `ROUTES`/`SELF_CONTAINED_TOOLS`、4 个 `/api/dsh/*` 路由、6 个 `DSH_*`、`feature_gate` 两条、`database_manager` 三个方法、8 个 dsh 测试 + `test_send_file.py` 15 个函数、新增 `test_dsh_removed.py`。不碰 `templates/` 与 `static/`。
+   - **Yui（前端）**：删 `dashboard.html:43` 侧栏、`app.js:34/:88` 与 `:1783–1979` 尾段、`app.css:1198–1231`；反转 `test_frontend_removed.py` 的断言。不碰后端 Python。
+   - 两边只在契约上碰一次：`GET /api/dsh/status`、`GET /api/dsh/tasks`、`GET /api/dsh/plugins`、`POST /api/dsh/execute` 这 4 条没了，写进 `docs/dashboard-api-contract.md` 的「已移除」。
+1. **断链**：`python -c "import dsh_client"` → ImportError；`dsh_agent`/`send_file` 不在 `AiTools().ai_tools()` 名称里、不在 `main.ROUTES`、不在 `SELF_CONTAINED_TOOLS`、不在 `FEATURE_KEYS`/`TOOL_FEATURE`；`/api/dsh/status|tasks|plugins|execute` 全部 404；`app.js` 里没有 `dshHTML`/`DshTaskFilters`。
+2. **孤儿代码（Aya 的深删口径）**：`robot_server.py` 的 `_allowed_source_roots`(56)、`_within`(65)、`_safe_display_name`(72)、`send_file`(422) 一并删；**保留** `is_sensitive_file`(42)（`main.py:1574` 的 `/download` 还在用，注释改成不再与 send_file 共用）、`SHARED_FILES_DIR`、`public_base_url`(281)（`ai_tools.py:818` 的 `MusicTool._public_download_url` 在用）；`ai_tools.py:1451–1492` 的 `dsh_delivered`/`last_artifact` 分支随类删除；`MusicTool._public_download_url`/`_is_public_base`（`ai_tools.py:787/808/826`）**保留**，`test_music_tool.py` 覆盖着。
+3. **测试**：dsh 8 个文件整体删（−60）；`tests/test_send_file.py` 只删 15 个与 `send_file`/DSH 绑定的函数（`TestRobotServerSendFile` 5、`TestSendFileToolWorkflow` 4、`TestDshAgentFileAutoSend` 1、`TestSendFileSecurity` 5），**保留** `test_is_sensitive_file` 和 `TestDownloadEndpoint`（3 个函数）——它们覆盖仍在用的 `is_sensitive_file` 与 `/download`；`test_frontend_removed.py:26–31` 反转成「html/js 里不再出现超级大脑」。
+4. **覆盖率不许开倒车**：`python -m pytest tests/ -q -p no:cacheprovider --cov=KirikoBot --cov-fail-under=65` 必须过。掉了就说明有测试覆盖过却没删的代码（孤儿），去删代码，**不许调门线**。
+5. **守护测试**：新增 `tests/test_dsh_removed.py`，照 `tests/test_feature_removal.py` / `tests/test_learning_removed.py` 的写法，钉住「模块不存在 / 不在工具清单 / 不在 ROUTES / 不在功能开关 / 路由 404 / 提示词里没有」。
+6. **运行时**：全量绿；本地起服务面板没有「超级大脑」入口；部署后 healthz=ok、三容器 healthy、日志无 traceback、无 `ImportError: dsh_client`。
+
+**风险**
+- 与 Antigravity 迁移同时改 `main.py`/`ai_tools_list.py` 必冲突 → 顺序钉死，迁移合并部署后再开。
+- `send_file` 下线后用户再要「把谱子发我」没有出口，提示词要明确改成「做不到就说清楚」，别留个只会道歉的壳；将来真需要发文件再按新需求加回来。
+- 图片类产物此前走 `reply_image` 气泡（`robot_server.py:470`），一并消失；表情包/贴纸不受影响（走 `STICKER_DIR`）。
+- 删 60+15 条测试后覆盖率可能掉门线 → 按第 4 条查孤儿，不放宽 CI。
+
+**不做**
+- 不删 `tool_usage` 表/列/历史行，不删 `app_state` 的 dsh 键（回滚要用）。
+- 不改 `--cov-fail-under`。
+- 本轮不动 Dockerfile 里的 node/dsh（`Dockerfile:3–10/20–22`，禁止 rebuild），也不手删线上遗留文件。
+
 ## 1. 决策记录（采纳 / 否决 / 暂缓）
 
 | 决定 | 结论 | 原因 |
@@ -476,12 +519,14 @@
 | rsync 加 `--delete` 部署 | **否决** | 会删除线上 `robot.db*`、`backups/`、`stickers/`、`shared_files/`，一次误操作不可逆 |
 | 常规部署执行 `docker compose up -d --build` | **否决** | requirements 缺 edge-tts/numpy/scipy/tabulate，重建即丢依赖；只允许 `restart my-robot` |
 | 直接把 `GROUP_CONTEXT_ENABLED` 改成 1 | **暂缓** | eval 结果停在 10-31，之后的提示词已改；先按 R18 重测再决定 |
-| 删掉「超级大脑」页/3085 映射就完事 | **否决** | 管理员需要 DSH 控制台；按 R08 修数据链路，而不是下线功能 |
+| 删掉「超级大脑」页/3085 映射就完事 | **否决** | 当时管理员需要 DSH 控制台，按 R08 修数据链路而不是下线（**2026-12-18 由 R20 反转**：DSH 整体下线，页面与路由一并移除） |
 | 把自学习笔记加回来 | **已否决** | 10-31 两次 learn_off 都优于 learn_on（66/44、66/55），且 `tests/test_learning_removed.py` 锁住「不再存在」 |
 | 清空/重建 stickers 库 | **否决** | 4,074 张、1.5 GB，是产品资产；只做去重/分类，不重建 |
 | 用本地 `robot.db` 覆盖线上库 | **否决** | 本地是 10-18 的 21.9 MB，线上是 11-13 的 32.8 MB；只能单向从线上只读导出副本 |
 | 阶段 2 首批 R01/R02/R03 | **采纳** | 三个独立小 PR、都能单测、不互相依赖；R04 动挂载，单独一批 |
 | R19 分句回归修在 splitter，而不是要求模型改回句号 | **已采纳** | 模型改用换行断句是自然演化；让模型回退会牺牲排版，且在提示词里加硬规则会继续漂。改 splitter 的边界判定更稳、可单测 |
+| DSH 超级大脑整体下线（R20），工具 20→18 | **已采纳** | 线上已休眠（最后任务 11-14，之后无新行）；迁移后新 provider 无文件写工具，`last_artifact:*` 无生产者，`send_file` 只剩道歉；DB 表/列/54 行历史与 `app_state` 键全留，只回滚代码 |
+| 移除 DSH 时把 `tool_usage` 的 6 个可观测列一起删掉 | **否决** | SQLite 删列要重建表，风险大于收益；列有默认值，留着的成本是 0，回滚还要用 |
 
 ## 2. 证据采集（可复现）
 
