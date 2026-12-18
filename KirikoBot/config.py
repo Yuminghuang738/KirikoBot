@@ -64,12 +64,12 @@ class Config:
         or os.getenv("DEEPSEEK_MODEL")
         or "deepseek-flash"
     )
-    # Thinking effort for the requests that DO enable thinking mode
-    # (low / high / max). The API defaults to `high`, whose invisible
-    # reasoning tokens dominate chat latency; `low` keeps tool selection
-    # good enough while roughly halving the time to reply.
-    # Background calls (vision, judge, profiling) pass
-    # thinking: disabled explicitly and are unaffected by this setting.
+    # 思考档位（low / high / max），只在「这一轮确实要思考」时下发。
+    # 它是档位不是开关：思不思考由 provider 的 thinking 开关决定
+    # （见 ai_capabilities.supports_thinking_toggle）。所以这个值只管主对话
+    # 的档位，vision / judge / profile / summary 一律显式关思考，与它无关。
+    # 反过来：后端没有 thinking 开关时，客户端只能不下发思考参数、落到服务端
+    # 自己的默认档，这一点从这里保证不了，只能靠能力位显式声明。
     AI_REASONING_EFFORT: Final[str] = (
         (os.getenv("AI_REASONING_EFFORT") or "").strip()
         or os.getenv("DEEPSEEK_REASONING_EFFORT")
