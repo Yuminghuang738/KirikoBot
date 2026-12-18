@@ -261,7 +261,8 @@ scripts/rollback.sh --latest
 
 **`my-robot` 不设全局代理环境变量**：机器人访问的是运行时才知道的 URL（群里的图片可能来自任何 CDN），静态 `NO_PROXY` 白名单原理上追不上，写不全就会把 QQ 图片、网易云之类一起绕进代理，多一跳延迟，还可能因为代理出口在境外被判异地。因此代理**由调用层显式启用**：只有访问 Google API（Gemini / Antigravity）的请求该走 `http://proxy:7890`，**其余全部直连**。
 
-> **当前状态**：代理服务和刷新脚本已就位；调用层尚未接上——接入方式是按 `AI_PROXY` 配置走（见 Ren 的 AI 调用层 PR）。也就是说，在这个 PR 合并后的那一刻，重建容器**不会**让任何流量自动走代理。
+> **当前状态**：代理服务、刷新脚本、调用层接入都已就位。判断走不走代理的是目标 host（`KirikoBot/ai_proxy.py`）：只有发往 `generativelanguage.googleapis.com` / `*.googleapis.com` 的请求带 `proxies=`，网关、QQ、网易云、**用户发来的任意图片 URL** 一律直连。
+> `AI_PROXY` 是唯一开关，默认 `http://proxy:7890`（compose 服务名，容器重建换 IP 也不失效），配成空串即整体不用代理。
 
 > 改代码让某条链路走代理时，走调用层的显式配置（`AI_PROXY`），不要靠环境变量——容器 env 只在创建时读，改它必须重建，而重建有丢依赖的代价。
 
@@ -281,6 +282,8 @@ scripts/rollback.sh --latest
 |---|---|
 | 必填 | `ROBOT_QQ` `ONEBOT_API` `ONEBOT_TOKEN` `DEEPSEEK_TOKEN` |
 | 模型 | `DEEPSEEK_API` `DEEPSEEK_MODEL` `DEEPSEEK_REASONING_EFFORT` |
+| 主对话（Gemini） | `GEMINI_API_KEY` `GEMINI_MODEL` `GEMINI_EFFORT` `GEMINI_BASE_URL` `AI_PROXY` |
+| 后台 AI（网关） | `AI_BASE_URL` `AI_API_KEY` `AI_MODEL`（判官/画像/记忆/摘要/视觉走这里，直连不走代理） |
 | 人设补充 | `GROUP_ROLE` `PRIVATE_ROLE` `TAROT_ROLE`（从属于 `PERSONA`，冲突时以人设文件为准） |
 | 视觉 | `VISION_ENABLED` `VISION_MODEL` |
 | AI 后端 | `AI_PROVIDER`（`deepseek` 默认 / `antigravity`）`GEMINI_API_KEY` `ANTIGRAVITY_MODEL` `ANTIGRAVITY_THINKING` `ANTIGRAVITY_TIMEOUT` `ANTIGRAVITY_MAX_MODEL_CALLS` `ANTIGRAVITY_MAX_TOOL_CALLS` `QUICK_CHAT_HOURLY_LIMIT` `ANTIGRAVITY_LOCK_WAIT` |
