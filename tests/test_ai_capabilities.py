@@ -270,6 +270,27 @@ def test_provider_switches_over_after_late_sdk_install(monkeypatch):
     assert ag.provider_label() == "antigravity"
 
 
+def _capture_quick_chat(monkeypatch) -> dict:
+    """拦住 HTTP 请求，返回被捕获的 payload。"""
+    seen: dict = {}
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    def fake_post(url, **kwargs):
+        seen["url"] = url
+        seen["payload"] = kwargs["json"]
+        return _Resp()
+
+    monkeypatch.setattr(ai_server.requests, "post", fake_post)
+    monkeypatch.setattr(ai_server.ai_metrics, "record", lambda **kw: None)
+    return seen
+
+
 # ── F1 的接线：模型真正拿到的 schema 有没有被筛过 ──────────
 # 只测 filter_tools() 本身证明不了闸门在岗：把 main._enabled_tools() 里那行
 # filter_tools(...) 拆掉，功能测试全绿，等于闸门失效也没人知道。
@@ -470,3 +491,23 @@ def test_balance_visibility_still_follows_the_provider(monkeypatch):
 
     assert ai_capabilities.tool_allowed("web_search") is True
     assert ai_capabilities.tool_allowed("check_balance") is False
+
+
+# ── 地址换了，能力就得换（#125 的核心判断，保留） ──────────────
+def test_base_url_pointing_elsewhere_degrades_deepseek_capabilities(monkeypatch):
+    """名字还叫 deepseek、地址已经指向别家网关 → 不能沿用私有的余额/方言。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    monkeypatch.setattr(Config, "AI_BASE_URL", "https://openrouter.ai/api/v1/chat/completions")
+
+    caps = ai_capabilities.current()
+    assert caps.name == "openai"
+    assert caps.supports_balance is False
+
+
+def test_default_deepseek_endpoint_keeps_deepseek_capabilities(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    monkeypatch.setattr(Config, "AI_BASE_URL", "https://api.deepseek.com/chat/completions")
+
+    caps = ai_capabilities.current()
+    assert caps.name == "deepseek"
+    assert caps.supports_balance is True

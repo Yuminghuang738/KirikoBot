@@ -38,6 +38,11 @@ class Capabilities:
     reasoning_off_value: str | None = None
     # 认不认 OpenAI 官方的 reasoning_effort
     supports_reasoning_effort: bool = True
+    # 「关掉思考」要下发的 reasoning_effort 值。没有 `thinking` 开关的后端
+    # 只能靠这个表达"别思考"；填 None 表示**整个省略**该字段、退回服务端默认档。
+    # DeepSeek 先保持 None：它有自己的 thinking 开关，删方言要等真机验过
+    # `reasoning_effort: "none"` 确实被接受（否则是变慢变贵、而且没人报错）。
+    reasoning_off_value: str | None = None
 
 
 DEEPSEEK = Capabilities(
@@ -119,7 +124,19 @@ def current() -> Capabilities:
     OpenAI 兼容 HTTP，能力要是按 antigravity 算，就会漏发 reasoning_effort
     （静默变贵）、不回传 reasoning_content（400）、余额误报不支持。
     """
-    return for_provider(active_provider_name())
+    caps = for_provider(active_provider_name())
+    # 名字还叫 deepseek、但地址已经指向别家网关时，不能沿用 DeepSeek 的能力：
+    # 余额接口是它家私有的，`check_balance` 会拿 A 家的 key 去查 B 家的余额，
+    # 给用户看假数据；thinking 方言同理。退保守集，宁可少发字段。
+    if caps is DEEPSEEK and not _base_url_is_deepseek():
+        return OPENAI_COMPAT
+    return caps
+
+
+def _base_url_is_deepseek() -> bool:
+    """`AI_BASE_URL` 是否仍然指向 DeepSeek 官方端点。"""
+    url = str(getattr(Config, "AI_BASE_URL", "") or "")
+    return "api.deepseek.com" in url
 
 
 # ── 工具可见性 ────────────────────────────────────────────
