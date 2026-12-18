@@ -891,10 +891,13 @@ def status():
     except Exception:
         logger.debug("main.status 忽略了异常", exc_info=True)
     uptime_sec = int(time.time() - _start_time)
+    # balance：当前落点（实际在跑的那个 provider）能不能查余额。前端据此隐藏
+    # 「查询余额」入口——比点进去报错体面，也省掉一次注定失败的请求。
     return jsonify({"ok": True, "model": Config.AI_MODEL, "thinking": "enabled",
                     "tools": len(tools_def.ai_tools()), "groups": len(_seeded_groups),
                     "uptime": uptime_sec,
-                    "scheduler": scheduler._running, "stickers": sticker_count})
+                    "scheduler": scheduler._running, "stickers": sticker_count,
+                    "balance": ai_capabilities.current().supports_balance})
 
 @app.route("/stream")
 def stream():
@@ -1102,7 +1105,16 @@ def api_reminders_create():
 
 @app.route("/api/balance")
 def api_balance():
+    """余额接口。当前后端没有余额能力时给明确的不支持，而不是去打别家的接口。"""
+    if not ai_capabilities.current().supports_balance:
+        return jsonify({
+            "ok": False,
+            "supported": False,
+            "error": "当前 AI 后端不支持余额查询",
+        })
     result = balance_service.get_balance()
+    if isinstance(result, dict):
+        result.setdefault("supported", True)
     return jsonify(result)
 
 @app.route("/api/scheduler")
