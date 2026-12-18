@@ -180,6 +180,8 @@ ssh … 'sha256sum /root/kirikobot/KirikoBot/main.py'
 
 1. **部署只走 `scripts/deploy.sh`，一次都不例外。** 不走脚本的部署，事后必须补一份说明（改了什么、为什么绕、怎么验的），否则按未授权变更处理。
    实证动机：2026-12-19 23:40 之后至少 4 次上线没有留下「当时对应哪个 sha」的记录，其中一次连快照都没有。
+
+   **它的已知局限必须记住：脚本只同步 `KirikoBot/*`（`.py` / `templates/` / `static/` / `requirements.txt`），从不同步 `docker-compose.yml`。** 所以 compose 的任何变化（新增 `proxy` 服务、改 env、改挂载）都要**手动同步并单独记录**，否则就是「仓库里有、线上没有」的漂移。这不是假设：服务器 compose 从 2026-11-14（`830d5e5` 删掉 `3085:3085` 端口映射）起就与仓库漂移，代理服务加进来时又漂了一次。
 2. **谁合并谁部署**，同一件事同一个人做完；部署完在群里留一行：`commit` / 快照路径 / `healthz` / 启动行 / 错误计数。
 3. **回滚以 `.bak` 为准，不以仓库为准。** 仓库与线上已经漂过一次（`docker-compose.yml`：线上改动前 `2dcfb0ce` → 现在 `dc77c930`，仓库版与线上版在代理段上不同）。回滚前先 `diff` 那个 `.bak` 和线上现状，确认改的是你要改的。
 4. **每次部署必须记「当时线上内容对应哪个 sha」**，用文件哈希比对，不靠 commit 消息：
@@ -190,6 +192,9 @@ ssh … 'sha256sum /root/kirikobot/KirikoBot/main.py'
    - 宿主机 systemd `mihomo.service`（`/usr/local/bin/mihomo`，绑 `172.18.0.1:7890` + `127.0.0.1:9090`）——撤法是 `systemctl disable --now mihomo`。
    两套都能出网；撤错等于没撤。长期只留一套，别留两条出口（出问题时分不清该看谁的日志）。
 6. **公网可达性不要在沙箱里判断**：沙箱里连任何地址都会「成功」，测出来的是假结论。判据只有两个——云控制台安全组，或从第三方机器 `nc -vz <ip> <port>`。
+7. **部署前必须记录 HEAD，且工作区必须是干净的。** `git rev-parse HEAD` + `git status --porcelain`（只允许 `?? KirikoBot/stickers/` 这类被 ignore 的运行时数据）。**从脏树拷代码上线，回滚时找不到回滚点**——这是硬条件，不是建议。
+8. **禁止 `docker compose up -d --build`。** 理由是环境：2 核 1.6G 上构建慢且可能 OOM。**不是**「重建会丢依赖」——那条说法已作废（`numpy`/`scipy`/`edge_tts`/`tabulate` 在代码里 0 import 或只在待删的死代码里，丢了不影响启动）。
+9. **仓库的 `docker-compose.yml` 必须与线上行为等价。** 任何「仓库已改成新设计、代码/实现还没跟上」的差异必须在同一个 PR 里消除，不许跨 PR 挂着。反面教材：`#118` 删掉了 `my-robot` 的全局代理 env，而「调用层显式传 `proxies=`」当时全仓库零命中——按那份文件重建容器，Google 调用会静默失效，DeepSeek 却看起来一切正常。
 7. **改什么用什么命令，别混**：
    - **改代码**（`KirikoBot/*.py`、`templates`、`static`、`requirements.txt`）→ `scripts/deploy.sh`（内部是 `docker compose restart`），不重建容器，不丢 `docker exec pip install` 装过的东西。
    - **改 `docker-compose.yml` / `.env`** → 必须 `docker compose up -d <service>` 让容器**重建**。`env_file` 与 `environment` 只在创建容器时读一次，`restart` 不会重读——用 restart 会得到「文件里写了、容器里没有」。
