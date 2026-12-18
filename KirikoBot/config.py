@@ -42,32 +42,48 @@ class Config:
         os.getenv("MUSIC_AUDIO_BASE_URL") or "http://kirikobot:5000"
     ).rstrip("/")
 
-    DEEPSEEK_API: Final[str] = os.getenv("DEEPSEEK_API") or "https://api.deepseek.com/chat/completions"
-    DEEPSEEK_TOKEN: Final[str | None] = os.getenv("DEEPSEEK_TOKEN")
+    # AI 端点用厂商无关的名字：换一家 OpenAI 兼容网关只改 .env，代码不动。
+    # 线上 .env 仍是 DEEPSEEK_* 四个旧名，所以新变量缺省时回落到旧名。
+    AI_BASE_URL: Final[str] = (
+        (os.getenv("AI_BASE_URL") or "").strip()
+        or os.getenv("DEEPSEEK_API")
+        or "https://api.deepseek.com/chat/completions"
+    )
+    AI_API_KEY: Final[str | None] = (
+        (os.getenv("AI_API_KEY") or "").strip()
+        or os.getenv("DEEPSEEK_TOKEN")
+        or None
+    )
     # ── Model ─────────────────────────────────────────
     # DeepSeek V4.1 Flash (API model name `deepseek-flash`). V4.1 Flash tops
     # the retired V4 Pro / V4 Flash / V4 Flash Vision Exp models and is
     # natively multimodal, so it is the single model used across the bot.
     # Override with DEEPSEEK_MODEL in .env without touching code.
-    DEEPSEEK_MODEL: Final[str] = os.getenv("DEEPSEEK_MODEL") or "deepseek-flash"
+    AI_MODEL: Final[str] = (
+        (os.getenv("AI_MODEL") or "").strip()
+        or os.getenv("DEEPSEEK_MODEL")
+        or "deepseek-flash"
+    )
     # Thinking effort for the requests that DO enable thinking mode
     # (low / high / max). The API defaults to `high`, whose invisible
     # reasoning tokens dominate chat latency; `low` keeps tool selection
     # good enough while roughly halving the time to reply.
     # Background calls (vision, judge, profiling) pass
     # thinking: disabled explicitly and are unaffected by this setting.
-    DEEPSEEK_REASONING_EFFORT: Final[str] = os.getenv("DEEPSEEK_REASONING_EFFORT") or "low"
-
-    # ── Provider-neutral 协议标准名 ───────────────────
-    # 业务层（ai_server / judge / profile / metrics）只读这四个，不再认厂商名。
-    # 新变量没配时回落到旧 DEEPSEEK_*，线上 .env 一个字都不用改；换成任何
-    # OpenAI 兼容厂商只是改 .env，不用改代码。
-    AI_BASE_URL: Final[str] = (os.getenv("AI_BASE_URL") or DEEPSEEK_API).strip()
-    AI_API_KEY: Final[str | None] = (os.getenv("AI_API_KEY") or DEEPSEEK_TOKEN) or None
-    AI_MODEL: Final[str] = os.getenv("AI_MODEL") or DEEPSEEK_MODEL
     AI_REASONING_EFFORT: Final[str] = (
-        os.getenv("AI_REASONING_EFFORT") or DEEPSEEK_REASONING_EFFORT
+        (os.getenv("AI_REASONING_EFFORT") or "").strip()
+        or os.getenv("DEEPSEEK_REASONING_EFFORT")
+        or "low"
     )
+
+    # ── 旧变量名（deprecated，只读别名）────────────────
+    # 值永远等于上面四项。留着的唯一原因是仓库里还有调用方没迁完
+    # （balance_service / web_search / dsh_client）；新代码一律用 AI_*。
+    # 这样只设 AI_BASE_URL 时，老调用方也不会继续打旧地址。
+    DEEPSEEK_API: Final[str] = AI_BASE_URL
+    DEEPSEEK_TOKEN: Final[str | None] = AI_API_KEY
+    DEEPSEEK_MODEL: Final[str] = AI_MODEL
+    DEEPSEEK_REASONING_EFFORT: Final[str] = AI_REASONING_EFFORT
 
     # ── AI provider ───────────────────────────────────
     # 调用层可切两个后端：deepseek（默认，OpenAI 兼容 HTTP）和 antigravity

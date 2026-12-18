@@ -5,7 +5,7 @@
 （比如非 deepseek 的厂商不该回传 `reasoning_content`，也不该收到厂商私有的
 `thinking` 字段，否则严格一点的实现直接 400）。
 
-`supports_thinking_field` 指的是 DeepSeek 私有的 `thinking: {"type": ...}`。
+`supports_thinking_toggle` 指的是 DeepSeek 私有的 `thinking: {"type": ...}`。
 不能简单删掉：quick_chat 的注释里记着，漏传这个字段时服务端会默认成
 `high` effort，vision / judge 这些本该关思考的调用会静默变贵。
 """
@@ -27,8 +27,11 @@ class Capabilities:
     supports_balance: bool = False
     # 响应里的 reasoning_content 是否能在 follow-up 请求里原样带回去
     supports_reasoning_passthrough: bool = False
-    # 是否接受厂商私有的 `thinking` 字段（DeepSeek 专有，其他厂商会 400）
-    supports_thinking_field: bool = False
+    # 有没有「关掉思考」的开关（DeepSeek 的 thinking:{type:disabled}）。
+    # 没有的话「不思考」只能靠不下发参数来表达。
+    supports_thinking_toggle: bool = False
+    # 认不认 OpenAI 官方的 reasoning_effort（只有档位，没有 OFF）
+    supports_reasoning_effort: bool = True
 
 
 DEEPSEEK = Capabilities(
@@ -37,7 +40,8 @@ DEEPSEEK = Capabilities(
     supports_vision=True,
     supports_balance=True,
     supports_reasoning_passthrough=True,
-    supports_thinking_field=True,
+    supports_thinking_toggle=True,
+    supports_reasoning_effort=True,
 )
 
 ANTIGRAVITY = Capabilities(
@@ -46,7 +50,8 @@ ANTIGRAVITY = Capabilities(
     supports_vision=True,
     supports_balance=False,
     supports_reasoning_passthrough=False,
-    supports_thinking_field=False,
+    supports_thinking_toggle=False,
+    supports_reasoning_effort=False,
 )
 
 # 默认/未知开关值都按 OpenAI 兼容 HTTP（deepseek）处理，和 ai_server 的回落一致。
