@@ -69,16 +69,14 @@ KirikoBot 是一个跑在 QQ 上的聊天机器人：**LLBot（OneBot）负责 Q
 | | 👥 `at_member` / 💬 `recall_message` | @群友 / 撤回自己刚发的消息 |
 | | 📊 `group_stats` / 📖 `read_context` | 发言统计 / 读近期群聊补充语境 |
 | | 💰 `check_balance` | DeepSeek API 余额 |
-| | 🎤 `send_voice` | 用语音说话（走 LLBot 的 AI 语音） |
 | | 🔁 `explain_self` | 调试：回放上一轮工具链与回复原文 |
 | 常驻 | 🕐 `get_current_time` | 相对时间计算 |
 
-> 除 `get_current_time` 外，其余功能都能在面板里**按群/按用户独立开关**（19 项）。
+> 除 `get_current_time` 外，其余功能都能在面板里**按群/按用户独立开关**（18 项）。
 
-### 🖼 图片、语音与群聊
+### 🖼 图片与群聊
 
 - 图片先转文字描述，再走正常聊天链路；人格、历史、群语境、好感度全都带上
-- 语音只在合适的时候发，发不出去自动回退文字
 - 支持引用回复的上下文还原：别人引用了 Kiriko 说过的话，被引用的内容会附上
 - 群聊限流可按「单用户」和「整群」两种模式组合，超额静默丢弃
 
@@ -149,11 +147,10 @@ QQ 客户端
 
 ### 容器内额外依赖（**不在 requirements.txt**）
 
-线上镜像还装了下面这些，用于语音与统计实验：
+线上镜像还装了下面这些，用于统计实验：
 
 | 包 | 线上版本 | 说明 |
 |---|---|---|
-| `edge-tts` | 7.3.1 | 语音合成实验 |
 | `numpy` | 2.4.6 | 数值/统计 |
 | `scipy` | 1.17.1 | 数值/统计 |
 | `tabulate` | 0.10.0 | 表格输出 |
@@ -269,7 +266,7 @@ scripts/rollback.sh --latest
 | 必填 | `ROBOT_QQ` `ONEBOT_API` `ONEBOT_TOKEN` `DEEPSEEK_TOKEN` |
 | 模型 | `DEEPSEEK_API` `DEEPSEEK_MODEL` `DEEPSEEK_REASONING_EFFORT` |
 | 人设补充 | `GROUP_ROLE` `PRIVATE_ROLE` `TAROT_ROLE`（从属于 `PERSONA`，冲突时以人设文件为准） |
-| 视觉/语音 | `VISION_ENABLED` `VISION_MODEL` `VOICE_ENABLED` `VOICE_DEFAULT_CHARACTER` |
+| 视觉 | `VISION_ENABLED` `VISION_MODEL` |
 | AI 后端 | `AI_PROVIDER`（`deepseek` 默认 / `antigravity`）`GEMINI_API_KEY` `ANTIGRAVITY_MODEL` `ANTIGRAVITY_THINKING` `ANTIGRAVITY_TIMEOUT` `ANTIGRAVITY_MAX_MODEL_CALLS` `ANTIGRAVITY_MAX_TOOL_CALLS` `QUICK_CHAT_HOURLY_LIMIT` `ANTIGRAVITY_LOCK_WAIT` |
 | 点歌 | `MUSIC_AUDIO_BASE_URL`（llbot 拉取音频的内网基地址，默认 `http://kirikobot:5000`） |
 | 群语境/情绪 | `GROUP_CONTEXT_ENABLED` `GROUP_CONTEXT_MINUTES` `GROUP_CONTEXT_LIMIT` `PATIENCE_WINDOW_MINUTES` `MOOD_COOLDOWN_MINUTES` |
