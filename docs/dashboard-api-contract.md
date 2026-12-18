@@ -8,11 +8,12 @@
 
 - 管：`KirikoBot/templates/dashboard.html` + `static/js/app.js` 消费的 HTTP / SSE 接口。
 - 不管：LLBot 自己的 `/api/*`（面板通过 `/llbot-api/*` 同源代理访问，见第 6 节）、DeepSeek 上游接口。
-- 机读部分：第 5 节的 `json contract` 代码块是**规范数据**。`tests/test_dashboard_api_contract.py` 直接解析它，做三件事：
+- 机读部分：第 5 节的 `json contract` 代码块是**规范数据**。`tests/test_dashboard_api_contract.py` 直接解析它，做五件事：
   1. `app.js` 里每个 `fetch` / `EventSource` 的路径都能在 `main.app.url_map` 里匹配到（防 404）；
   2. 反向：`url_map` 里每条规则都在本契约登记过（防新增接口不写契约）；
   3. 对可安全 GET 的接口实际发一次请求，断言响应体的键名和类型（防改名后页面白屏）；
   4. 对一组只读/必然被拒的坏请求断言 `4xx + {ok:false, error:str}`（防失败态被改成 200 或空 body，前端 toast 变成 `undefined`）。
+  5. `optional_fields` 里列的字段（后端可能整个删掉）在 `app.js` 里出现时必须带 `!= null` / `?.` 守卫（防 `undefined.toFixed` 抛 TypeError 白屏）。
 - 新增页面 / 新卡片时，必须在第 5 节加条目、在第 3 节加页面索引，并在 `app.js` 里真正调用。
 
 ## 2. 认证与通用约定
@@ -89,12 +90,12 @@
 ### 4.6 AI 用量
 
 - `GET /api/ai/metrics?hours=N`（1–720，默认 24）。
-- `totals`：调用数、失败数、成功率（百分数，不是小数）、各类 token、`cost_usd`。
+- `totals`：调用数、失败数、成功率（百分数，不是小数）、各类 token。
 - `latency`：`avg_ms` / `p50_ms` / `p95_ms` / `max_ms`，没有样本时为 0。
 - `hourly`：固定 24 个桶（按消息时间的本地小时），空库也返回 24 个 0。
-- `by_source`：按来源聚合，`cost_usd` 已四舍五入到 4 位，`avg_ms` 是整数。
+- `by_source`：按来源聚合，`avg_ms` 是整数。
 - `recent_errors`：最多 10 条，`error` 截断到 160 字。
-- **成本口径**：当前 `cost_usd` 只按 DeepSeek 峰谷价估算，没有 provider/model 维度。切到其他 provider 后这里会变成假数字——Ren 的加固 PR 会改字段，改前必须先更新本节和机读契约。
+- **成本口径**：接口已不返回 `cost_usd`。原因是它只按 DeepSeek 峰谷价估算、没有 provider/model 维度，切到其他 provider 后就是假数字，所以整块删除；token 数与延迟保留。面板在该字段缺失时显示 `—`，不会再因 `undefined.toFixed` 白屏。
 
 ### 4.7 功能开关 / 限流
 
@@ -302,7 +303,7 @@
     {
       "id": "ai_metrics", "method": "GET", "path": "/api/ai/metrics", "panel": true,
       "consumer": "app.js:loadAiUsage", "probe": true,
-      "required": {"ok": "bool", "hours": "int", "totals": "dict", "latency": "dict", "by_source": "list", "hourly": "list", "recent_errors": "list", "totals.calls": "int", "totals.failed": "int", "totals.success_rate": "num", "totals.prompt_tokens": "int", "totals.completion_tokens": "int", "totals.reasoning_tokens": "int", "totals.cache_hit_tokens": "int", "totals.cache_miss_tokens": "int", "totals.tokens": "int", "totals.cost_usd": "num", "latency.avg_ms": "int", "latency.p50_ms": "int", "latency.p95_ms": "int", "latency.max_ms": "int", "hourly[].hour": "int", "hourly[].calls": "int", "hourly[].tokens": "int", "by_source[].source": "str", "by_source[].calls": "int", "by_source[].failed": "int", "by_source[].tokens": "int", "by_source[].cost_usd": "num", "by_source[].avg_ms": "int", "recent_errors[].timestamp": "str", "recent_errors[].source": "str", "recent_errors[].error": "str"}
+      "required": {"ok": "bool", "hours": "int", "totals": "dict", "latency": "dict", "by_source": "list", "hourly": "list", "recent_errors": "list", "totals.calls": "int", "totals.failed": "int", "totals.success_rate": "num", "totals.prompt_tokens": "int", "totals.completion_tokens": "int", "totals.reasoning_tokens": "int", "totals.cache_hit_tokens": "int", "totals.cache_miss_tokens": "int", "totals.tokens": "int", "latency.avg_ms": "int", "latency.p50_ms": "int", "latency.p95_ms": "int", "latency.max_ms": "int", "hourly[].hour": "int", "hourly[].calls": "int", "hourly[].tokens": "int", "by_source[].source": "str", "by_source[].calls": "int", "by_source[].failed": "int", "by_source[].tokens": "int", "by_source[].avg_ms": "int", "recent_errors[].timestamp": "str", "recent_errors[].source": "str", "recent_errors[].error": "str"}
     },
     {
       "id": "settings_groups", "method": "GET", "path": "/api/settings/groups", "panel": true,
@@ -424,6 +425,10 @@
      "required": {"ok": "bool", "error": "str"}}
   ],
   "known_drift": [],
+  "optional_fields": [
+    {"field": "cost_usd", "paths": ["totals.cost_usd", "by_source[].cost_usd"],
+     "why": "成本口径不可靠（见 4.6）。后端可以直接删掉该字段，前端必须 `!= null` 守卫、缺省显示 —，否则 .toFixed 抛 TypeError 整页白屏"}
+  ],
   "infra_routes": [
     {"method": "HEAD", "path": "/", "reason": "Flask 自动为 GET 规则提供 HEAD"},
     {"method": "OPTIONS", "path": "/", "reason": "Flask 自动提供 OPTIONS"}

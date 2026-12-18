@@ -512,3 +512,45 @@ def test_error_responses_match_contract(contract, api_client):
                     f"期望 {spec}，实际 {type(value).__name__}"
                 )
     assert not failures, "失败态与契约不一致：\n" + "\n".join(failures)
+
+
+# ── 闸门 5：可选字段必须有空值守卫 ──────────────────────
+
+_GUARD = r"(?:{leaf}\s*(?:!=|!==)\s*null|{leaf}\s*\?\.|\?\?\s*)"
+_CALL = r"\.{}\s*\.(?:toFixed|toLocaleString|toUpperCase|toLowerCase|trim|slice|split|map|push)\s*\("
+
+
+def test_optional_fields_are_null_guarded(contract):
+    """可选字段后端可能整个删掉：`undefined.toFixed()` 抛 TypeError，整页白屏。
+
+    `optional_fields` 登记的字段，在 `app.js` 里调用方法时必须先 `!= null` 守卫
+    （或用 `?.` 可选链）。少了守卫不是显示空白，是整张卡片炸掉。
+    """
+    js = APP_JS.read_text(encoding="utf-8")
+    failures: list[str] = []
+    for item in contract.get("optional_fields", []):
+        leaf = item["field"]
+        guarded = re.compile(_GUARD.format(leaf=re.escape(leaf)))
+        typed_call = re.compile(_CALL.format(re.escape(leaf)))
+        for lineno, line in enumerate(js.splitlines(), 1):
+            if not typed_call.search(line):
+                continue
+            if guarded.search(line):
+                continue
+            failures.append(
+                f"app.js:{lineno} 直接对可选字段 {leaf} 调用方法，没有 `!= null` 守卫"
+            )
+    assert not failures, (
+        "可选字段缺空值守卫（后端删字段后整页白屏）：\n" + "\n".join(failures)
+    )
+
+
+def test_optional_fields_are_not_required(contract):
+    """同一个字段不能既在 required 里、又在 optional_fields 里。"""
+    conflicts: list[str] = []
+    for item in contract.get("optional_fields", []):
+        for path in item.get("paths", []):
+            for endpoint in contract["endpoints"]:
+                if path in endpoint.get("required", {}):
+                    conflicts.append(f"{endpoint['id']} 的 {path}")
+    assert not conflicts, "字段同时在必填与可选里，契约自相矛盾：\n" + "\n".join(conflicts)
