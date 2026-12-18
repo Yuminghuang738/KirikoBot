@@ -108,6 +108,12 @@ class Config:
     ANTIGRAVITY_MAX_TOOL_CALLS: Final[int] = int(
         os.getenv("ANTIGRAVITY_MAX_TOOL_CALLS") or "8"
     )
+    # SDK 导入失败后隔多久允许重试（秒）。导入结果原本被进程永久缓存，
+    # 装好包也只能重启才好；60 秒是「不每条消息都试一次」和「装完一分钟
+    # 内自愈」的折中。
+    ANTIGRAVITY_SDK_RETRY: Final[float] = float(
+        os.getenv("ANTIGRAVITY_SDK_RETRY") or "60"
+    )
     # quick_chat（judge / profile / memory 等后台任务）每小时调用上限。
     # 0 = 不限。超限直接返回 None，业务按现有「拿不到结果走默认值」处理。
     QUICK_CHAT_HOURLY_LIMIT: Final[int] = int(

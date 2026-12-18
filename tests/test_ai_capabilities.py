@@ -141,3 +141,150 @@ def test_startup_line_names_antigravity_when_it_runs(monkeypatch):
     line = ai_capabilities.startup_line()
     assert line.startswith("AI provider: antigravity")
     assert Config.ANTIGRAVITY_MODEL in line
+
+
+# ── filter_tools：模型看不到就调不了 ──────────────────────
+# 光声明 supports_balance 没有消费者，等于没声明：切到没有余额接口的后端后，
+# 模型照样调 check_balance，查回来的是另一家的余额。
+
+def _tool(name: str) -> dict:
+    return {"type": "function", "function": {"name": name, "parameters": {}}}
+
+
+def test_balance_tool_is_dropped_when_backend_has_no_balance(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
+    _fake_available(monkeypatch, True)
+
+    names = [t["function"]["name"] for t in ai_capabilities.filter_tools(
+        [_tool("check_balance"), _tool("tarot"), _tool("send_file")]
+    )]
+    assert names == ["tarot", "send_file"]
+
+
+def test_balance_tool_survives_on_the_default_backend(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    _fake_available(monkeypatch, False)
+
+    names = [t["function"]["name"] for t in ai_capabilities.filter_tools(
+        [_tool("check_balance"), _tool("tarot")]
+    )]
+    assert names == ["check_balance", "tarot"]
+
+
+def test_fallback_backend_keeps_the_balance_tool(monkeypatch):
+    """开关是 antigravity 但实际回落 deepseek：余额查询是真的能用的。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
+    _fake_available(monkeypatch, False)
+
+    assert ai_capabilities.tool_allowed("check_balance") is True
+
+
+def test_tools_without_a_declared_requirement_are_always_allowed(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
+    _fake_available(monkeypatch, True)
+
+    assert ai_capabilities.tool_allowed("send_file") is True
+    assert ai_capabilities.tool_allowed("tarot") is True
+
+
+def test_filter_tools_keeps_order(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
+    _fake_available(monkeypatch, True)
+
+    order = ["a", "check_balance", "b", "c"]
+    names = [t["function"]["name"] for t in ai_capabilities.filter_tools(
+        [_tool(n) for n in order]
+    )]
+    assert names == ["a", "b", "c"]
+
+
+# ── SDK 导入失败不再永久缓存：装好依赖不用重启 ─────────────
+
+def _reset_sdk_state(monkeypatch, retry_after: float) -> None:
+    import antigravity_provider as ag
+    monkeypatch.setattr(ag, "_SDK_LOADED", False)
+    monkeypatch.setattr(ag, "_SDK_CACHE", None)
+    monkeypatch.setattr(ag, "_SDK_LAST_TRY", 0.0)
+    monkeypatch.setattr(Config, "ANTIGRAVITY_SDK_RETRY", retry_after)
+
+
+def test_sdk_import_failure_is_retried_without_restart(monkeypatch):
+    """首次导入失败、之后装好 → 不重启也能切过去（原来会缓存一辈子）。"""
+    import antigravity_provider as ag
+    _reset_sdk_state(monkeypatch, retry_after=0.0)
+
+    fake_sdk = {"Agent": object()}
+    calls = {"n": 0}
+
+    def fake_import():
+        calls["n"] += 1
+        return None if calls["n"] == 1 else fake_sdk
+
+    monkeypatch.setattr(ag, "_import_sdk", fake_import)
+
+    assert ag._load_sdk() is None
+    assert ag._load_sdk() is fake_sdk
+    assert calls["n"] == 2
+
+
+def test_sdk_retry_respects_the_ttl(monkeypatch):
+    """TTL 内不重复尝试，别每条消息都去 import 一次。"""
+    import antigravity_provider as ag
+    _reset_sdk_state(monkeypatch, retry_after=60.0)
+
+    calls = {"n": 0}
+
+    def fake_import():
+        calls["n"] += 1
+        return None
+
+    monkeypatch.setattr(ag, "_import_sdk", fake_import)
+
+    assert ag._load_sdk() is None
+    assert ag._load_sdk() is None
+    assert calls["n"] == 1
+
+
+def test_provider_switches_over_after_late_sdk_install(monkeypatch):
+    """端到端：开关开着、key 在、包晚一步装上 → provider_label 自己翻过去。"""
+    import antigravity_provider as ag
+    _reset_sdk_state(monkeypatch, retry_after=0.0)
+    monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
+    monkeypatch.setattr(Config, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(ag, "_WEDGED", False)
+
+    fake_sdk = {"Agent": object()}
+    calls = {"n": 0}
+
+    def fake_import():
+        calls["n"] += 1
+        return None if calls["n"] == 1 else fake_sdk
+
+    monkeypatch.setattr(ag, "_import_sdk", fake_import)
+
+    assert ag.provider_label() == "deepseek"
+    assert ag.provider_label() == "antigravity"
+
+
+# ── F1 的接线：模型真正拿到的 schema 有没有被筛过 ──────────
+# 只测 filter_tools() 本身证明不了闸门在岗：把 main._enabled_tools() 里那行
+# filter_tools(...) 拆掉，功能测试全绿，等于闸门失效也没人知道。
+
+def test_enabled_tools_drops_balance_when_backend_cannot_serve_it(monkeypatch):
+    import main
+
+    monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
+    _fake_available(monkeypatch, True)
+
+    names = [t["function"]["name"] for t in main._enabled_tools()]
+    assert "check_balance" not in names
+
+
+def test_enabled_tools_keeps_balance_on_the_default_backend(monkeypatch):
+    import main
+
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    _fake_available(monkeypatch, False)
+
+    names = [t["function"]["name"] for t in main._enabled_tools()]
+    assert "check_balance" in names
