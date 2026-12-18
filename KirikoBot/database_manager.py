@@ -1554,9 +1554,18 @@ class DatabaseManager:
 
     @classmethod
     def estimate_cost_usd(cls, *, cache_hit: int, cache_miss: int, output: int,
-                          utc_hour: Any = None, utc_weekday: Any = None) -> float:
-        """Cost estimate in USD from Config's per-1M rates (off-peak halved)."""
+                          utc_hour: Any = None, utc_weekday: Any = None,
+                          provider: str = "deepseek") -> float:
+        """Cost estimate in USD from Config's per-1M rates (off-peak halved).
+
+        `Config.AI_PRICE_*` 是 DeepSeek flash 的价。别的 provider 套用会得到一个
+        看着合理的假数字（token 量变了、单价没变），所以非 deepseek 一律记 0，
+        由调用方统计「未计价条数」；空 provider 是历史行，当时只有 DeepSeek。
+        """
         from config import Config
+
+        if str(provider or "deepseek").strip().lower() != "deepseek":
+            return 0.0
 
         factor = 1.0 if cls._is_peak(utc_hour, utc_weekday) else 0.5
         return (
@@ -1583,7 +1592,7 @@ class DatabaseManager:
         hours = self._clamp_int(hours, 24, 1, 24 * 30)
         try:
             rows = self.fetch_data(
-                "SELECT timestamp, source, kind, model, prompt_tokens, "
+                "SELECT timestamp, source, kind, model, provider, prompt_tokens, "
                 "       completion_tokens, reasoning_tokens, cache_hit_tokens, "
                 "       cache_miss_tokens, latency_ms, success, error, "
                 "       utc_hour, utc_weekday "
@@ -1600,7 +1609,8 @@ class DatabaseManager:
             "totals": {"calls": 0, "failed": 0, "success_rate": 100.0,
                        "prompt_tokens": 0, "completion_tokens": 0,
                        "reasoning_tokens": 0, "cache_hit_tokens": 0,
-                       "cache_miss_tokens": 0, "tokens": 0, "cost_usd": 0.0},
+                       "cache_miss_tokens": 0, "tokens": 0, "cost_usd": 0.0,
+                       "unpriced_calls": 0},
             "latency": {"avg_ms": 0, "p50_ms": 0, "p95_ms": 0, "max_ms": 0},
             "by_source": [],
             # Always 24 buckets so consumers never special-case the empty shape.
@@ -1612,20 +1622,26 @@ class DatabaseManager:
 
         totals = {"calls": len(rows), "failed": 0, "prompt_tokens": 0,
                   "completion_tokens": 0, "reasoning_tokens": 0,
-                  "cache_hit_tokens": 0, "cache_miss_tokens": 0, "cost_usd": 0.0}
+                  "cache_hit_tokens": 0, "cache_miss_tokens": 0, "cost_usd": 0.0,
+                  "unpriced_calls": 0}
         latencies: list[int] = []
         by_source: dict[str, dict[str, Any]] = {}
         hourly = {h: {"hour": h, "calls": 0, "tokens": 0} for h in range(24)}
         errors: list[dict[str, Any]] = []
 
-        for (ts, source, kind, model, pt, ct, rt, hit, miss, latency,
+        for (ts, source, kind, model, provider, pt, ct, rt, hit, miss, latency,
              success, error, uhour, uwday) in rows:
             pt, ct, rt = int(pt or 0), int(ct or 0), int(rt or 0)
             hit, miss = int(hit or 0), int(miss or 0)
             latency = int(latency or 0)
             tokens = pt + ct
-            cost = self.estimate_cost_usd(cache_hit=hit, cache_miss=miss,
-                                          output=ct, utc_hour=uhour, utc_weekday=uwday)
+            priced = str(provider or "deepseek").strip().lower() == "deepseek"
+            cost = self.estimate_cost_usd(
+                cache_hit=hit, cache_miss=miss, output=ct,
+                utc_hour=uhour, utc_weekday=uwday, provider=provider,
+            )
+            if not priced:
+                totals["unpriced_calls"] += 1
 
             totals["prompt_tokens"] += pt
             totals["completion_tokens"] += ct
