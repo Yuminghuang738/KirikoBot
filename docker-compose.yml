@@ -75,6 +75,12 @@ services:
       - TZ=Asia/Shanghai
       - PYTHONUNBUFFERED=1
       - PYTHONDONTWRITEBYTECODE=1
+      # 出站代理：只有 Google 系（Gemini / Antigravity）需要走，其余全部直连。
+      # NO_PROXY 是重点——漏了会让 DeepSeek / QQ / 网易云多绕一跳，甚至被
+      # 代理节点的境外出口判成异地（QQ 侧尤其敏感）。前缀 . 表示整个域。
+      - HTTPS_PROXY=http://proxy:7890
+      - HTTP_PROXY=http://proxy:7890
+      - NO_PROXY=api.deepseek.com,api.qq.com,.qq.com,multimedia.nt.qq.com.cn,music.163.com,.music.126.net,llbot,localhost,127.0.0.1,kirikobot,proxy
     healthcheck:
       # /healthz is exempt from dashboard auth. "/" now returns 401 without
       # credentials, which would mark the container unhealthy.
@@ -84,8 +90,23 @@ services:
       retries: 3
       start_period: 20s
 
+  # 出站代理（mihomo / Clash.Meta 内核），只给 my-robot 访问 Google 系服务用。
+  # 节点凭证在宿主机的 ./proxy 目录里（config.yaml / nodes.yaml），**不进 git**；
+  # 这里只写宿主机相对路径。不 publish 任何端口：只在 compose 网络内可达。
+  proxy:
+    image: metacubex/mihomo:latest
+    command: ["-d", "/data", "-f", "/data/config.yaml"]
+    volumes:
+      - ./proxy:/data
+      # mihomo 自己的状态目录（geo 库、日志），用命名卷，重建容器不丢
+      - proxy_state:/root/.config/mihomo
+    networks:
+      - app_network
+    restart: unless-stopped
+
 volumes:
   qq_volume:
+  proxy_state:
 
 networks:
   app_network:
