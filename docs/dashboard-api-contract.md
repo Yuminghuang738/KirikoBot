@@ -51,7 +51,8 @@
 
 ### 4.1 总览 / 日志
 
-- `GET /status`：无参数。永远是轻量聚合，不查历史表；`tools` 是当前启用工具数，`groups` 是种子群数。
+- `GET /status`：无参数。永远是轻量聚合，不查历史表；`tools` 是当前启用工具数，`groups` 是种子群数；`balance` 是当前落点能不能查余额（`true`/`false`），为 `false` 时面板隐藏「查询余额」入口。
+- `GET /api/balance`：能力不支持时返回 200 + `{"ok": false, "supported": false, "error": "当前 AI 后端不支持余额查询"}`，且**不会**去调 DeepSeek 的余额接口（避免把别家的余额当成当前后端的）；支持时原样返回余额并补 `"supported": true`。
 - `GET /api/scheduler`：返回 `running`、`check_interval`、`active_groups`。**没有** `next_morning`——早安推送功能已移除，面板不再展示该项。
 - `GET /stream`：SSE，每 0.5 秒推一批日志条目数组；条目字段 `time`、`level`、`name`、`msg`，`display` 是服务端已转义好的 HTML 片段。心跳为 `: keepalive` 注释行，前端忽略。
 
@@ -146,7 +147,7 @@
     {
       "id": "status", "method": "GET", "path": "/status", "panel": true,
       "consumer": "app.js:updateStatus/overviewHTML", "probe": true,
-      "required": {"ok": "bool", "model": "str", "thinking": "str", "tools": "int", "groups": "int", "uptime": "int", "scheduler": "bool", "stickers": "int"}
+      "required": {"ok": "bool", "model": "str", "thinking": "str", "tools": "int", "groups": "int", "uptime": "int", "scheduler": "bool", "stickers": "int", "balance": "bool"}
     },
     {
       "id": "stream", "method": "GET", "path": "/stream", "panel": true,
@@ -202,8 +203,8 @@
     {
       "id": "balance", "method": "GET", "path": "/api/balance", "panel": true,
       "consumer": "app.js:queryBalance", "probe": false,
-      "required": {"ok": "bool"},
-      "note": "成功时另有 data.balance_infos[{total_balance,currency}]；失败时只有 error。会访问 DeepSeek，不做自动探针"
+      "required": {"ok": "bool", "supported": "bool"},
+      "note": "supported=false 时另有 error，后端不会去查余额；supported=true 时另有 data.balance_infos[{total_balance,currency}] 或 error。会访问 DeepSeek，不做自动探针"
     },
     {
       "id": "scheduler", "method": "GET", "path": "/api/scheduler", "panel": true,
