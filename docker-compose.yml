@@ -75,6 +75,9 @@ services:
       - TZ=Asia/Shanghai
       - PYTHONUNBUFFERED=1
       - PYTHONDONTWRITEBYTECODE=1
+      # 这里**不设**全局 HTTPS_PROXY/NO_PROXY：机器人处理的是运行时才知道的
+      # URL（群里发来的图片可能来自任何 CDN），静态白名单原理上追不上。
+      # Google 调用由调用层显式传 proxies= 走内网 proxy 服务，其余一律直连。
     healthcheck:
       # /healthz is exempt from dashboard auth. "/" now returns 401 without
       # credentials, which would mark the container unhealthy.
@@ -84,8 +87,24 @@ services:
       retries: 3
       start_period: 20s
 
+  # 出站代理（mihomo / Clash.Meta 内核），只给 my-robot 访问 Google 系服务用。
+  # 节点凭证在宿主机的 ./proxy 目录里（config.yaml / nodes.yaml），**不进 git**；
+  # 这里只写宿主机相对路径。不 publish 任何端口：只在 compose 网络内可达。
+  proxy:
+    # 钉 digest，不用 :latest——生产机上跑浮动 tag 的代理内核，哪次 pull 都可能换行为
+    image: metacubex/mihomo@sha256:7f176a7a6d3f7b6a96aef3c3c811962c58e95e2508f30f6d5fc4a1d9f5936c40
+    command: ["-d", "/data", "-f", "/data/config.yaml"]
+    volumes:
+      - ./proxy:/data
+      # mihomo 自己的状态目录（geo 库、日志），用命名卷，重建容器不丢
+      - proxy_state:/root/.config/mihomo
+    networks:
+      - app_network
+    restart: unless-stopped
+
 volumes:
   qq_volume:
+  proxy_state:
 
 networks:
   app_network:
