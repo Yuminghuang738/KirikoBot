@@ -474,6 +474,8 @@
 
 **状态**：待开工（顺序钉死：Ren 的 Antigravity 迁移 PR 合并部署完，再开移除 PR；两件都改 `main.py` 和 `ai_tools_list.py`，同时开必冲突） · **成本**：中
 
+**分工**：后端 Ren（Python、路由、工具注册、测试）；前端 Yui（`dashboard.html` 侧栏、`app.js:1783–1979` DSH 段、`app.css:1198–1231`）。两边合到一个 PR 前先各自跑通。
+
 **证据**（main `a364dcd` 只读排查 + 线上只读核对，2026-12-18）
 - **线上已休眠**：`tool_usage` 里 `dsh_agent` 共 **54 行**，最后一条 `2026-11-14 19:44:36`，之后一个多月零新行（45 条旧 `status=''` 为 11-08~11-12，9 条 `ok` 为 11-14）；容器内 `docker exec kirikobot ps aux | grep [d]sh` = **0**。移除对用户当下零影响，属清死代码。
 - **代码面**：`dsh_client.py` 378 行、`dsh_deliver.py` 151 行整文件；`dsh_plugins.py` 32 行（untracked，已在 `.git/info/exclude`）；`ai_tools.py:1402–1528` `DshAgentTool`；`ai_tools_list.py:238–254` schema + `:316` + `:338`；`main.py` 55 处引用（`:27/:161/:209/:225` 接线、`:731–732` 特判、`:102–122` 启动扫描+sweep、`:1578–1818` 四个 `/api/dsh/*` 路由 241 行）；`config.py:162–172` 6 个 `DSH_*`；`feature_gate.py:43/:77`；前端 `app.js:34/:88` + `:1783–1979`（197 行，到文件尾）、`app.css:1198–1231`（22 条 `.dsh-*`）、`dashboard.html:43`。
