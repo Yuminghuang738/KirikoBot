@@ -490,6 +490,10 @@
 - **线上遗留**：deploy.sh 不删远端文件，`/root/kirikobot/KirikoBot/` 会留下 `dsh_client.py`(16,475 B)、`dsh_deliver.py`(5,831 B)、`dsh_plugins.py`(1,186 B)，容器里 `/usr/bin/dsh` 也还在。本轮不清理（禁止 rebuild），另记一笔等镜像重建时一起清。
 
 **验收标准（移除 PR 的 checklist，Aya 逐条对）**
+0. **两栏拆分（12-18 前后端边界）**：
+   - **Ren（后端）**：删 `dsh_client.py`/`dsh_deliver.py`、`DshAgentTool`/`SendFileTool`、工具注册与 `ROUTES`/`SELF_CONTAINED_TOOLS`、4 个 `/api/dsh/*` 路由、6 个 `DSH_*`、`feature_gate` 两条、`database_manager` 三个方法、8 个 dsh 测试 + `test_send_file.py` 15 个函数、新增 `test_dsh_removed.py`。不碰 `templates/` 与 `static/`。
+   - **Yui（前端）**：删 `dashboard.html:43` 侧栏、`app.js:34/:88` 与 `:1783–1979` 尾段、`app.css:1198–1231`；反转 `test_frontend_removed.py` 的断言。不碰后端 Python。
+   - 两边只在契约上碰一次：`GET /api/dsh/status`、`GET /api/dsh/tasks`、`GET /api/dsh/plugins`、`POST /api/dsh/execute` 这 4 条没了，写进 `docs/dashboard-api-contract.md` 的「已移除」。
 1. **断链**：`python -c "import dsh_client"` → ImportError；`dsh_agent`/`send_file` 不在 `AiTools().ai_tools()` 名称里、不在 `main.ROUTES`、不在 `SELF_CONTAINED_TOOLS`、不在 `FEATURE_KEYS`/`TOOL_FEATURE`；`/api/dsh/status|tasks|plugins|execute` 全部 404；`app.js` 里没有 `dshHTML`/`DshTaskFilters`。
 2. **孤儿代码（Aya 的深删口径）**：`robot_server.py` 的 `_allowed_source_roots`(56)、`_within`(65)、`_safe_display_name`(72)、`send_file`(422) 一并删；**保留** `is_sensitive_file`(42)（`main.py:1574` 的 `/download` 还在用，注释改成不再与 send_file 共用）、`SHARED_FILES_DIR`、`public_base_url`(281)（`ai_tools.py:818` 的 `MusicTool._public_download_url` 在用）；`ai_tools.py:1451–1492` 的 `dsh_delivered`/`last_artifact` 分支随类删除；`MusicTool._public_download_url`/`_is_public_base`（`ai_tools.py:787/808/826`）**保留**，`test_music_tool.py` 覆盖着。
 3. **测试**：dsh 8 个文件整体删（−60）；`tests/test_send_file.py` 只删 15 个与 `send_file`/DSH 绑定的函数（`TestRobotServerSendFile` 5、`TestSendFileToolWorkflow` 4、`TestDshAgentFileAutoSend` 1、`TestSendFileSecurity` 5），**保留** `test_is_sensitive_file` 和 `TestDownloadEndpoint`（3 个函数）——它们覆盖仍在用的 `is_sensitive_file` 与 `/download`；`test_frontend_removed.py:26–31` 反转成「html/js 里不再出现超级大脑」。
