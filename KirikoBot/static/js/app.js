@@ -180,7 +180,6 @@ async function overviewHTML(){
       <div class="h-meta">运行 ${fmtUptime(st.uptime||0)} · 模型 ${esc(st.model||'?')} · 工具 ${st.tools||0} 个 · 调度器 ${st.scheduler?'运行中':'已停止'}</div>
     </div>
     <div class="h-actions">
-      <button class="btn accent" onclick="schedAction()">🌅 手动早安</button>
       <button class="btn" onclick="loadPage('settings')">⚙️ 群设置</button>
     </div>
   </div>
@@ -213,7 +212,6 @@ async function overviewHTML(){
       </div>
       <div class="panel-body"><div class="sched-info">
         <div class="si-item"><div class="si-label">检查间隔</div><div class="si-value">${sch.check_interval??'—'} 秒</div></div>
-        <div class="si-item"><div class="si-label">下次早安</div><div class="si-value">${esc(sch.next_morning||'—')}</div></div>
         <div class="si-item"><div class="si-label">活跃群数</div><div class="si-value">${(sch.active_groups||[]).length}</div></div>
         <div class="si-item"><div class="si-label">待触发提醒</div><div class="si-value">${pending.length}</div></div>
       </div></div>
@@ -252,15 +250,6 @@ async function overviewHTML(){
   return h;
 }
 function refreshOverview(){loadPage('overview')}
-
-// ── Scheduler actions ──
-async function schedAction(){
-  try{
-    const r=await fetch('/api/scheduler/morning',{method:'POST'});
-    const d=await r.json();
-    toast(d.ok?'早安问候已触发！':'触发失败: '+d.error, d.ok?'ok':'err');
-  }catch(_){toast('请求失败','err')}
-}
 
 // ── Logs ──
 function logsPageHTML(){
