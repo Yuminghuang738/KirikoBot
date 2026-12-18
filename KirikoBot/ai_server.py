@@ -221,8 +221,6 @@ class AiServer:
             ],
             "model": self.model_type,
             **_thinking_extra(self.thinking_type == "enabled"),
-            "tools": self.tools,
-            "tool_choice": "auto",
             "response_format": {"type": "text"},
             "max_tokens": 6000,
             "frequency_penalty": 0,
@@ -235,6 +233,11 @@ class AiServer:
             "logprobs": False,
             "top_logprobs": None,
         }
+        # 后端不声明工具能力时连 schema 都不发：沙箱型后端会直接拒掉带 tools
+        # 的请求，而发了却用不了等于让模型调一个注定失败的工具。
+        if ai_capabilities.current().supports_tools and self.tools:
+            request_dict["tools"] = self.tools
+            request_dict["tool_choice"] = "auto"
         if self.thinking_type == "enabled" and ai_capabilities.current().supports_reasoning_effort:
             # Only meaningful with thinking on; the API rejects/defaults otherwise.
             request_dict["reasoning_effort"] = self.reasoning_effort

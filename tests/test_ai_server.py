@@ -426,3 +426,115 @@ def test_format_for_qq_strips_markdown_and_truncates():
     truncated = AiServer._format_for_qq(long_text)
     assert len(truncated) <= 2500
     assert "内容过长已截断" in truncated
+
+
+# ── 后台调用一律「关思考」：谁都不许悄悄开档位 ────────────────────
+#
+# `thinking` 是开关、`reasoning_effort` 只是档位。judge / profile / summary
+# 这些调用本来就该不思考；一旦某个调用点漏了开关或顺手带上档位，主对话的
+# 延迟和费用会被拖回去，而且是静默的。所以每个 source 单独钉一遍 payload。
+
+def _capture_wire(monkeypatch, *, fail=False):
+    """把 quick_chat 真正发出去的 payload 截下来。返回可读的 dict。
+
+    fail=True 时让请求以网络错误结束——调用方会走「拿不到结果」的早退分支，
+    测试只关心 payload 本身，不用替整个 profile 流程准备假数据库。
+    """
+    captured: dict = {}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured.update(url=url, json=json, timeout=timeout)
+        if fail:
+            raise requests.ConnectionError("offline test")
+        return FakeResponse({"choices": [{"message": {"content": "{}"}}]})
+
+    monkeypatch.setattr(ai_server.requests, "post", fake_post)
+    return captured
+
+
+def _assert_thinking_off(captured):
+    assert captured["json"]["thinking"] == {"type": "disabled"}, "后台调用必须显式关思考"
+    assert "reasoning_effort" not in captured["json"], "关思考的请求不该带档位"
+
+
+def test_judge_call_disables_thinking(monkeypatch):
+    from judge_service import JudgeService
+
+    captured = _capture_wire(monkeypatch)
+    JudgeService()._call_api("用户：今天累死了")
+
+    _assert_thinking_off(captured)
+    assert captured["json"]["model"] == Config.AI_MODEL
+
+
+def test_profile_call_disables_thinking(monkeypatch):
+    from profile_service import ProfileService
+
+    captured = _capture_wire(monkeypatch, fail=True)
+
+    class _Db:
+        def get_user_messages(self, user_id, limit):
+            return [(f"第{i}条", "2026-01-01 00:00") for i in range(30)]
+
+        def count_user_messages(self, user_id):
+            return 30
+
+    ProfileService()._do_analyze(_Db(), "u1", "小明")
+
+    _assert_thinking_off(captured)
+
+
+def test_summary_call_disables_thinking(monkeypatch):
+    import memory_service
+
+    captured = _capture_wire(monkeypatch)
+    memory_service._summarize_once("用户: 你好\n机器人: 你好呀", "")
+
+    _assert_thinking_off(captured)
+
+
+def test_vision_call_disables_thinking(monkeypatch, tmp_path, use_session):
+    captured: list = []
+
+    class _Session(FakeSession):
+        def post(self, url, **kwargs):
+            captured.append(kwargs.get("json"))
+            return super().post(url, **kwargs)
+
+    use_session(_Session(_message_response("一张图")))
+    img = tmp_path / "a.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    AiServer.vision_analyze(str(img))
+
+    assert captured, "vision 应该真的发了请求"
+    _assert_thinking_off({"json": captured[0]})
+
+
+# ── supports_tools：声明没有工具能力就一个 schema 都别发 ────────────
+
+def test_tools_omitted_when_backend_has_no_tool_support(monkeypatch, use_session):
+    import ai_capabilities
+
+    monkeypatch.setattr(
+        ai_capabilities, "current",
+        lambda: ai_capabilities.Capabilities(name="no-tools", supports_tools=False),
+    )
+    session = use_session(FakeSession(_message_response("只用文字回答")))
+    tools = [{"type": "function", "function": {"name": "tarot", "parameters": {}}}]
+
+    AiServer("系统", "问题", tools=tools).ai_request()
+
+    body = json.loads(session.calls[0][1]["data"])
+    assert "tools" not in body and "tool_choice" not in body
+
+
+def test_tools_sent_when_backend_supports_them(use_session):
+    session = use_session(FakeSession(_message_response("好")))
+    tools = [{"type": "function", "function": {"name": "tarot", "parameters": {}}}]
+
+    AiServer("系统", "问题", tools=tools).ai_request()
+
+    body = json.loads(session.calls[0][1]["data"])
+    assert body["tools"] == tools
+    assert body["tool_choice"] == "auto"
