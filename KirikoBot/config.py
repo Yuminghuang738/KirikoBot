@@ -85,11 +85,27 @@ class Config:
     DEEPSEEK_MODEL: Final[str] = AI_MODEL
     DEEPSEEK_REASONING_EFFORT: Final[str] = AI_REASONING_EFFORT
 
+    # 出境代理。只有发往 Google 生成式 API 的请求显式传它，DeepSeek 和国内
+    # 网关一律直连（见 ai_server._proxy_for）。空值 = 不用代理。
+    # 用 compose 服务名而不是宿主机网关地址：容器重建换 IP 也不失效。
+    AI_PROXY: Final[str] = (os.getenv("AI_PROXY") or "http://proxy:7890").strip()
+
     # ── AI provider ───────────────────────────────────
-    # 调用层可切两个后端：deepseek（默认，OpenAI 兼容 HTTP）和 antigravity
-    # （Google Antigravity SDK，本地 localharness 子进程）。默认不切，便于灰度
-    # 和一根开关回滚：AI_PROVIDER=deepseek 即可。
+    # 调用层可切三个后端：deepseek（默认，OpenAI 兼容 HTTP）、antigravity
+    # （Google Antigravity SDK，本地 localharness 子进程）、gemini（Google 的
+    # OpenAI 兼容端点，主对话走它、其余后台走 AI_BASE_URL 网关）。默认不切，
+    # 便于灰度和一根开关回滚：AI_PROVIDER=deepseek 即可。
     AI_PROVIDER: Final[str] = (os.getenv("AI_PROVIDER") or "deepseek").strip().lower()
+    # Gemini 走 OpenAI 兼容端点，鉴权就是 Bearer + GEMINI_API_KEY（和 SDK 那把
+    # 同一个 key），每轮只调 1 次。模型名必须写实际能用的那个——带 "hydro"
+    # 的思考型 id 在小 max_tokens 下会烧光预算返回空 content。
+    GEMINI_BASE_URL: Final[str] = (
+        (os.getenv("GEMINI_BASE_URL") or "").strip()
+        or "https://generativelanguage.googleapis.com/v1beta/openai"
+    ).rstrip("/")
+    GEMINI_MODEL: Final[str] = os.getenv("GEMINI_MODEL") or "gemini-4-helium"
+    # 主对话是「要发给群里的字」，所以思考开、档位低（low 比 high 更自然）。
+    GEMINI_EFFORT: Final[str] = (os.getenv("GEMINI_EFFORT") or "low").strip().lower()
     # Antigravity SDK **只认** AI Studio 的 Gemini API key（api_key /
     # GEMINI_API_KEY / Vertex ADC）。实测不读 Antigravity IDE 的登录态，
     # 所以没有 key 时整条 antigravity 路径直接降级回 deepseek，不抛给业务。

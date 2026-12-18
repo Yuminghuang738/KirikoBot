@@ -5,6 +5,7 @@ import logging
 import re
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import markdown
 import requests
@@ -18,15 +19,43 @@ from config import Config
 logger = logging.getLogger(__name__)
 
 
-def _thinking_extra(thinking: bool, effort: str | None = None) -> dict[str, Any]:
+# 只有这些主机走代理。列在这里而不是靠 NO_PROXY 白名单，是因为机器人会抓
+# 用户运行时发来的任意图片 URL（main.py → vision_analyze / sticker_collector），
+# 白名单永远列不全，漏掉的那些会绕到境外节点变慢甚至失败。
+_PROXY_HOSTS = ("generativelanguage.googleapis.com", "googleapis.com")
+
+
+def _proxy_for(url: str) -> dict[str, str]:
+    """发往 `url` 的请求该不该走代理。
+
+    Google 生成式 API → `AI_PROXY`；其余（DeepSeek / 国内网关 / QQ / 图片
+    源）→ 空 dict，也就是**直连**。
+
+    注意这里返回 `{}` 而不是 `None`：requests 把 `proxies=None` 解释成
+    「去读环境变量」，正好是这套代码要摆脱的东西（见 `_create_session`）。
+    """
+    host = (urlparse(url).hostname or "").lower()
+    if not host:
+        return {}
+    if not any(host == h or host.endswith("." + h) for h in _PROXY_HOSTS):
+        return {}
+    proxy = str(getattr(Config, "AI_PROXY", "") or "").strip()
+    return {"http": proxy, "https": proxy} if proxy else {}
+
+
+def _thinking_extra(thinking: bool, effort: str | None = None,
+                    caps: ai_capabilities.Capabilities | None = None) -> dict[str, Any]:
     """「这轮要不要思考」的全部表达，按能力位拼，不按厂商名。
 
     - 有 `thinking` 开关的后端（DeepSeek）：下发 `thinking:{type}`；
     - 只有 `reasoning_effort` 的后端：思考时发档位；
     - 「关」怎么表达由 `reasoning_off_value` 声明：None 就整个省略该字段，
       退回服务端默认档——传对方不认识的枚举值换来的是 400，不是静默忽略。
+
+    `caps` 缺省是主对话那个后端；后台任务和回落必须显式传 `gateway()`，
+    否则会用主对话的方言去拼另一条路的请求。
     """
-    caps = ai_capabilities.current()
+    caps = caps or ai_capabilities.current()
     extra: dict[str, Any] = {}
     if caps.supports_thinking_toggle:
         extra["thinking"] = {"type": "enabled" if thinking else "disabled"}
@@ -79,10 +108,13 @@ def quick_chat(
         messages.append({"role": "system", "content": system_text})
     messages.append({"role": "user", "content": user_text})
 
+    # 后台任务一律打 AI_BASE_URL 网关，能力也按那个落点问（主对话可能已经
+    # 切到 Gemini，拿它的能力拼这里的请求就是把 Gemini 的方言发给网关）。
+    caps = ai_capabilities.gateway()
     payload: dict[str, Any] = {
         "messages": messages,
         "model": model or Config.AI_MODEL,
-        **_thinking_extra(thinking),
+        **_thinking_extra(thinking, caps=caps),
         "max_tokens": max_tokens,
         "temperature": temperature,
         "stream": False,
@@ -97,13 +129,15 @@ def quick_chat(
                 "Authorization": f"Bearer {Config.AI_API_KEY}",
             },
             json=payload,
+            # 网关在国内，直连：绝不能因为环境里还剩 HTTPS_PROXY 就出境。
+            proxies=_proxy_for(Config.AI_BASE_URL),
             timeout=timeout or Config.REQUEST_TIMEOUT,
         )
         resp.raise_for_status()
         data = resp.json()
         ai_metrics.record(
             source=source, kind="quick", model=payload["model"],
-            provider=ai_capabilities.current().name,
+            provider=caps.name,
             latency_ms=(time.perf_counter() - started) * 1000,
             usage=data, success=True,
         )
@@ -111,14 +145,14 @@ def quick_chat(
     except requests.RequestException as exc:
         logger.info("quick_chat: API unavailable")
         ai_metrics.record(source=source, kind="quick", model=payload["model"],
-                          provider=ai_capabilities.current().name,
+                          provider=caps.name,
                           latency_ms=(time.perf_counter() - started) * 1000,
                           success=False, error=f"{type(exc).__name__}: {exc}")
         return None
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         logger.exception("quick_chat: unexpected response shape")
         ai_metrics.record(source=source, kind="quick", model=payload["model"],
-                          provider=ai_capabilities.current().name,
+                          provider=caps.name,
                           latency_ms=(time.perf_counter() - started) * 1000,
                           success=False, error=f"{type(exc).__name__}: {exc}")
         return None
