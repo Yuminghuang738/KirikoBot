@@ -29,6 +29,11 @@ ssh 必须带 `-F ~/.ssh/config -i ~/.ssh/Fedora.pem`，否则系统 ssh_config 
 也就是说丢掉它们不影响机器人启动，旧说法「重建会丢依赖、会起不来」**作废**。
 
 剩下的唯一约束是环境：2 核 1.6G 上 `up --build` 慢且可能 OOM——那是快与稳的问题，不是正确性问题。
+
+补充两条实测（同一天）：
+
+- **重建确实会清空容器层**：00:46 那次重建后 `edge_tts`、`tabulate` 从容器里消失（当初是 `docker exec` 装的），`numpy`/`scipy` 因为来自镜像层还在。代码 0 import，功能无影响，但**"重建丢手工包"这件事是真的发生过**。
+- **当前容器与镜像的 `pip freeze` 零差集**（各 25 个，两边都不多不少）——所以"现在"重建不会丢任何包；但这是当前状态，不是永久保证：以后再 `docker exec pip install`，重建就又会丢。
 所以：
 
 - **首选 `restart`**（快、不重建）
@@ -65,7 +70,31 @@ ssh 必须带 `-F ~/.ssh/config -i ~/.ssh/Fedora.pem`，否则系统 ssh_config 
 
 ---
 
-## 1. 部署前：快照代码与 .env
+## 1. 部署前：先留痕，再快照
+
+### 1.0 干净树闸门（**不满足就不许部署**）
+
+历史重写之后，"线上这个版本对应哪个 commit" 只能靠部署前记下来的三样东西证明。如果当时是从**脏树**拷的，事后永远查不出来——所以闸门立在源头：
+
+```bash
+cd /home/bosak/Documents/Projects/KirikoBot-LLBot
+git rev-parse HEAD                 # 目标 sha，必须等于 origin/main
+git status --porcelain             # 必须为空；非空就停下，不部署
+git show HEAD:KirikoBot/main.py    | md5sum   # 目标文件指纹 ①
+git show HEAD:KirikoBot/ai_server.py | md5sum # ②
+git show HEAD:KirikoBot/config.py  | md5sum   # ③
+```
+
+把上面四行（sha + 三个 md5）**连同** `git status --porcelain` 的输出发到群里，配一句话：
+
+```
+要部署 <sha>（main = origin/main，工作区干净，md5: main.py=<…> ai_server.py=<…> config.py=<…>）
+```
+
+部署完再核一遍线上同名文件的 md5 与这三个相同，才算"线上 = 那个 sha"。**没有这四行记录的部署，事后一律按"内容不可追溯"处理。**
+
+### 1.1 快照代码与 .env
+
 
 ```bash
 TS=$(date +%Y%m%d-%H%M%S)
@@ -203,3 +232,33 @@ ssh … 'sha256sum /root/kirikobot/KirikoBot/main.py'
 9. **每次部署前先在群里留一行「要部署 <sha>」**，部署完再留一行结果（sha / 快照路径 / healthz / 启动行 / traceback 计数）。事后补报不算事前通知。
 10. **谁合并谁部署**：同一件事由同一个人做完，中间不换手——换手时上下文丢失，是今晚几次"线上有、仓库没有"的直接成因。
 11. **对账只比文件内容，不报 commit sha 当结论**：历史被重写过，commit sha 会变，文件 sha256 不会。固定格式：本机 `git show <sha>:<file> | sha256sum` vs 线上 `sha256sum <file>`，逐个相等才叫「线上 = 该版本」。
+
+## 8. 重建窗口：先验证再断网（顺序不能换）
+
+删掉遗留的全局代理 env 是唯一必须重建的场景（`restart` 不会重读 `env_file`）。四步固定顺序，**每一步不过就停**：
+
+1. 先合 provider PR，用 `scripts/deploy.sh` 同步代码 + `restart`。此时全局代理 env 仍在、`AI_PROXY` 也进来了，**两条路并存**。
+2. **在并存状态下先验 Gemini 通**（真实调用）：走 `AI_PROXY` 能拿到回复而不是回落 deepseek；`reasoning_effort: low` 生效；`429` 能回落。**不过就停在这里**——停在"两条路都在"是最好的失败位置。
+3. 验过之后才重建：`docker compose up -d my-robot`（**绝不带 `--build`**），一次完成两件事：应用 `.env` 新变量、清掉三个遗留的全局代理变量。
+4. **再验一次**：Gemini 仍通（证明不是靠全局 env 侥幸）、DeepSeek 直连正常、QQ 收发正常、`healthz=ok`、启动行 `AI provider:` 正确、关键文件 sha256 与 main 一致。
+
+**顺序的意义**：第 2 步不过就停在可退状态；第 4 步不过说明 `AI_PROXY` 其实没生效、一直靠全局 env 兜底——**这个失败模式极隐蔽，只有"先拆掉兜底再验"才暴露得出来**。
+
+### 验收要给数字，不许写"正常"
+
+| 项 | 判据 |
+|---|---|
+| Gemini 耗时 | p50 实测值（对照上游基线 1.1–1.5s） |
+| 429 承受度 | 连续 5 次调用里 429 次数 + 回落是否生效 |
+| 环境干净（第 3 步后） | `docker exec kirikobot printenv \| grep -i proxy` **应无输出** |
+
+### 回滚为什么比看上去低风险
+
+镜像没变：起不来时 `docker compose up -d my-robot` 用同一镜像照样能起，`.env` 恢复备份就回到旧配置。重建只换容器层，不涉及构建。
+
+## 9. 仲裁口径
+
+- 判断"线上跑什么"**只认内容比对**（文件 sha256 两边对上），不认 commit 消息、不认转述。
+- 合并闸门 = **CI 绿 + Aya 本人在群里发出且正文含 sha 的 PASS + 未解决评论为 0**；PASS 覆盖的 sha 必须就是合并用的 sha（`--match-head-commit`）。
+- PASS 发在 PR 上用 `gh pr review`；群里的 PASS 由执行者用 `gh pr comment` 代贴、正文加 `[机器生成 · <Bot名>]`，并写进 PR 的 `Reviewed-by:` 行。**永不用 `--approve`**（会显示成仓库所有者自审）。
+- **仓库 compose 必须与线上行为等价**：任何"仓库改成新设计、代码/线上没跟上"的差异，必须在同一次 PR 里消除，不许跨 PR 挂着。
