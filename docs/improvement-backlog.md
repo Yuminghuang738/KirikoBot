@@ -1,6 +1,6 @@
 # KirikoBot 改进 Backlog（第一轮）
 
-> 维护：Hina（策划）· 最后更新 2026-12-18 · 首轮基线 commit `8170c65`；R19 追加时 main `8aad829`；R20 追加时 main `a364dcd`
+> 维护：Hina（策划）· 最后更新 2026-12-19 · 首轮基线 commit `8170c65`；R19 追加时 main `8aad829`；R20 追加时 main `a364dcd`；R21–R23 追加时 main `8e3035a`
 > 本文件是本阶段（诊断与提案）的唯一产出，仓库代码零改动。
 > 排序原则：先按严重度（P0 安全/数据丢失 > P1 用户可感知 > P2 维护性），同档按修复成本从低到高。
 > 证据来源：本地代码与测试、`eval/out/` 30 份历史结果、线上只读查询（docker logs/ps/stats、robot.db `mode=ro`）、Aya 安全审计复现、Ren 覆盖率与部署实测。数据截至 2026-11-13 17:30（线上 DB 到 17:25）。
@@ -38,7 +38,10 @@
 | 17 | R17 | 文档漂移：测试数 621/681/694 三个数字，部署步骤与现实相反 | P2 | 小 | 待采纳 |
 | 18 | R18 | eval 结果停在 10-31，之后人格与断句大改；线上群背景开关与 eval 配置不一致 | P2 | 中 | 暂缓（先做 R09/R16 再测） |
 | — | R19 | 长回复分句回归：换行断句被 splitter 忽略，25/30 条整段发送 | P1 | 小 | 已采纳（阶段 5 修复中） |
-| — | R20 | 移除 DSH（超级大脑）桥接：工具 20→18，代码深删、数据全留 | P1 | 中 | 待开工（等 Antigravity 迁移合并部署） |
+| — | R20 | 移除 DSH（超级大脑）桥接：工具 20→18，代码深删、数据全留 | P1 | 中 | 进行中（**前端已移除，后端待做**） |
+| — | R21 | 语音/搜索/成本下线后，提示词仍在教模型调不存在的工具（位置清单） | P1 | 小 | 待开工（与 Ren 的删除 PR 同批） |
+| — | R22 | 面板 `innerHTML` 转义纪律无自动化守护，唯一覆盖随 DSH 前端删除消失 | P2 | 小 | 待采纳 |
+| — | R23 | Go 重写主逻辑评估：DSH 先砍，Go 边际 ~460MB 镜像 / 50–80MB 内存，并发无瓶颈 | — | 大 | 评估完成：暂缓，先做 R20 + 依赖瘦身 |
 
 ---
 
@@ -472,7 +475,7 @@
 
 ### R20 · 移除 DSH（超级大脑）桥接：工具 20→18，代码深删、数据全留
 
-**状态**：待开工（顺序钉死：Ren 的 Antigravity 迁移 PR 合并部署完，再开移除 PR；两件都改 `main.py` 和 `ai_tools_list.py`，同时开必冲突） · **成本**：中
+**状态**：进行中——**前端已移除，后端待做**。前端：`14e3ba6`（分支 `feat/dashboard-dsh-removal-r20`，worktree `yui-dsh2`；`dashboard.html` 侧栏 −3、`app.js` −202、`app.css` −38，4 条 `/api/dsh/*` 契约保留为 `panel:false`），main 尚未合并。后端（Ren）：`dsh_agent`/`send_file` 工具、`dsh_client.py`/`dsh_deliver.py`、4 条路由、6 个 `DSH_*`、`feature_gate` 两条、`database_manager` 三个方法、8 个 dsh 测试文件 + `test_send_file.py` 15 个函数。 · **成本**：中
 
 **分工**：后端 Ren（Python、路由、工具注册、测试）；前端 Yui（`dashboard.html` 侧栏、`app.js:1783–1979` DSH 段、`app.css:1198–1231`）。两边合到一个 PR 前先各自跑通。
 
@@ -512,6 +515,179 @@
 - 不改 `--cov-fail-under`。
 - 本轮不动 Dockerfile 里的 node/dsh（`Dockerfile:3–10/20–22`，禁止 rebuild），也不手删线上遗留文件。
 
+### R21 · 语音/搜索/成本下线后：提示词里还在教模型调不存在的工具（位置清单）
+
+**状态**：待开工（Ren 执行删除；本条只给位置和口径，不改代码） · **成本**：小
+
+**背景**：用户决定把**语音、联网搜索、成本计算**一起下线。语音只有一段「教它发语音」，删掉即可；搜索不止一段——persona 里还剩两句半在暗示「能查」，不重写就是教模型调一个不存在的工具。成本在 persona 里**零承诺**，要动的是面板链路，外加一个容易误伤的邻近功能（`check_balance` 余额查询），见 §C。
+
+**A. 语音（send_voice）**
+
+- 唯一直接教模型发语音的地方：`KirikoBot/prompt_builder.py:198-205`（【有时候你会直接说话】整节，含 `send_voice` 调用指引、音色、私聊例外）。Ren 删这段。
+- **删完之后 persona 没有第二处暗示能发语音**（已逐字核对）：
+  - `prompt_builder.py:66`「洗澡的时候会唱歌」、`:51`「每次打电话」= 生活事实，不是能力声明，保留；
+  - `:129`「哼」= 语气词；`:203`「私聊里不合适发语音」在被删块内；
+  - 全 `PERSONA` 无「说不出话/用声音/念给你/说给你听/嗓子」类措辞（grep 为空）。
+- 但有一处会把「语音」重新说给模型听：`feature_gate.py:42` 的 `voice` 开关 + `:76` 的 `send_voice` 映射。任一作用域把它关掉，`prompt_builder.py:686-695` 就会注入「已关闭以下功能：语音回复」。目前 `feature_settings` 7 行里 0 命中该键，线上暂未触发；开关一删即消失。
+- 其余非提示词残留：`ai_tools_list.py:202-237`（schema）、`:315`、`:337`（装配）；`ai_tools.py:1317-1400`（VoiceTool 整类，`:1391-1398` 是音色回退）；`main.py:160` `:208` `:222-223`；`config.py:186-193`（`VOICE_ENABLED` / `VOICE_DEFAULT_CHARACTER`）；`llbot_client.py:445-484`（`get_ai_characters` / `send_ai_voice`）；`tts_service.py` / `tts_engine.py`（本来就没人 import，见 R16）。
+
+**B. 联网搜索（web_search）**
+
+- 提示词里**真正会误导模型**的两处：
+  - `prompt_builder.py:146`：「遇到不懂的就说不懂，不硬装；**可以顺手查一下再回，查不到就说查不到**」——删掉工具后这就是「我帮你搜」的承诺。必须**改写**（建议：「不硬装，不知道就说不知道，别说自己刚查过」）。
+  - `prompt_builder.py:625`：「**功能类**工具（搜索/塔罗/点歌这些）」——点名了一个不存在的工具。改成「塔罗/点歌」，或干脆不点名。
+- 轻度、可改可不改：`prompt_builder.py:255`「工具返回的内容要当成『你自己刚查到的』」——「查到的」还能泛指工具结果，但和搜索语义贴得近，建议改成「工具给你的结果」。
+- 工具描述里的连带：`ai_tools_list.py:54`（sticker 描述）写「新闻/天气/搜索/塔罗等」——**天气早删了还留着**，是同类漏项的先例；这次顺手去掉「搜索/天气」。
+- 随工具一起删：`ai_tools_list.py:32-46`、`:300`、`:322`；`ai_tools.py:180-241`（WebSearchTool，`:223-231` 是它自己的综合回答 prompt）；`web_search.py` 整文件；`main.py:66` `:134-135` `:194` `:215`；`feature_gate.py:34` `:67`。
+- 建议补一句「查不了就说查不了」：工具没了、用户又问最新资讯时，只留「不知道就说不知道」会答得很生硬，也容易顺口编成「我刚查了」。
+
+**C. 成本计算（两义，先确认口径）**
+
+- persona 侧**零承诺**：全文没有「算钱/花费/成本」能力声明；`prompt_builder.py:71`「记账 App 装了三个…月底看余额」是生活细节，不是工具能力，**保留**。
+- 若指面板「AI 用量与成本」：`config.py:106-110` 峰谷价；`database_manager.py:1556-1572` `estimate_cost_usd`、`:1581-1672` `get_ai_metrics` 的 `cost_usd` 汇总；`main.py:1482-1490` `/api/ai/metrics`；`static/js/app.js:31` `:1633` `:1673` `:1697` `:1715`；`README.md:88`；`ai_metrics.py:1` 注释。**与 persona 无关**，删了不影响提示词。
+- 若指 `check_balance`（余额查询，容易和「成本」混）：它是**在用**的工具（线上 127 次），提示词里也没有承诺。真要删，位置是 `ai_tools_list.py:87-91`、`main.py:200` `:218`、`feature_gate.py:37` `:71`、`balance_service.py`、`README.md:71`。**建议先别删**，等用户确认「成本计算」是不是指它。
+- 数据面：近 90 天群消息 `成本` 50 条、`花了多少` 6 条；抽样 15 条全是群友聊项目/养宠成本，**不是让机器人算账**。所以成本没有用户可感知的对话需求，删面板页对聊天零影响。
+
+**影响面**：删干净后模型不再假装能搜、能发语音；留着 `prompt_builder.py:146` 和 `:625`，模型会在群里说「我查一下」，然后调一个不存在的工具，回退文案又把「查不到」演成事实错误。
+
+**验收标准**
+
+- `grep -rn "send_voice" KirikoBot/` 只剩 llbot/config 层能力（或一并删）；`grep -n "搜索\|send_voice\|发语音" KirikoBot/prompt_builder.py` 只剩 `read_context` 语义的「查」（`:650` `:660`），无「搜索 / 查一下」。
+- `python3 -c "import main; assert not {'send_voice','web_search'} & set(main.ROUTES)"` 通过。
+- 新增 `tests/test_voice_search_removed.py`，照 `tests/test_feature_removal.py` 钉住：工具名不在 schema / ROUTES / SELF_CONTAINED / FEATURE_KEYS，`PERSONA` 不含 `send_voice`、`查一下`。
+- `python3 -m pytest tests/ -q` 全绿；线上冒烟问「帮我搜下今天天气」→ 明确说搜不了，不出现「我查一下」；再问「上次谁说的…」走 `read_context` 正常。
+
+**风险**
+
+- 删 `prompt_builder.py:146` 整句会连「遇到不懂的就说不懂」一起丢，要**改写不是删除**。
+- `tests/test_progressive_temper.py:136` 用 `【有时候你会直接说话】` 当【怎么说话】的结束边界，`:142-166` 整个 `TestVoiceIsInThePersona` 也要删；漏改会 `ValueError`，不是普通测试失败。
+- 搜索是**在用功能**（`tool_usage` 367 次，最近 2026-12-17），下线前确认用户接受「问最新资讯只能回不知道」；否则那句「查不了」会变成高频体验落差。
+- `feature_gate.py` 里 `voice` / `web_search` 只删一半（DEFS 删了、TOOL_FEATURE 没删）不会报错，只会静默失效，两边要同 PR。
+
+---
+
+### R22 · 面板 `innerHTML` 转义纪律没有自动化守护（既有缺口，不阻塞合并）
+
+**状态**：待采纳 · **成本**：小
+
+**证据**
+
+- `grep -rn "innerHTML\|textContent" tests/`（排除 `__pycache__`）**全仓只命中 1 行**：`tests/test_dsh_task_detail.py:101`，属于 `:91` 的 `TestDshDetailFrontendSafety`。这个类只有 2 条测试（`:99` `test_user_content_is_written_with_textcontent`、`:105` `test_rows_use_event_delegation_not_inline_onclick`），都是直接读 `static/js/app.js` 断言前端写法。
+- 它随 R20 前端一起删（Yui `14e3ba6` 删掉这两条断言，理由「测的对象被删了」）→ 删完后**没有任何测试再碰 `innerHTML` / `textContent`**。
+- 但渲染面还在：`static/js/app.js` 有 **54 处 `innerHTML`**，其中整页渲染 16 处 `mc.innerHTML = await xxxHTML()`（`:76-91`），动态拼接还有 `:289`（日志）、`:1084`（设置页）、`:1503`（发言回看）等；`esc()` 定义在 `:100`，全文件 100 次调用。`templates/` 里 0 处 `innerHTML`，所以范围就是 `app.js` 一个文件。
+- 结论：**纪律靠人自觉，不靠测试锁**。这次不是回归，是把弱点从「有一处覆盖」变成「零覆盖」。
+
+**影响面**：后端返回的群名、昵称、聊天内容、LLBot 报错、牌名等一旦进 `innerHTML` 没走 `esc()`，就是面板 XSS。面板能删群、往所有群推消息、驱动 QQ 号（R02 的权限面），一次注入等于管理员会话被借用。DSH 页面字段最多（任务参数/结果），它删掉反而少一块高危面，但**其它页面从此没人看**。
+
+**建议做法**（通用，不盯单个页面）
+
+- 新增 `tests/test_dashboard_escaping.py`：
+  1. 读 `KirikoBot/static/js/app.js`；
+  2. 正则扫所有 `\.innerHTML\s*=\s*` 赋值，取右侧表达式（模板字面量 / 字符串拼接 / 标识符）；
+  3. 对模板字面量里每个 `${...}`、拼接里每个 `+ x +`：若 x 是后端字段（字段名以 `docs/dashboard-api-contract.md` 为准），断言整段被 `esc(` 包住；数字/常量/静态 HTML 走白名单。
+- 附一条「`textContent` 路径不许退化」：把 `v.textContent = value` 这类断言搬进新文件，别随 DSH 一起消失。
+- 先跑一次生成 allowlist（记录当前不合规处），之后每清一处收紧一次，别一轮改 54 处。
+- **allowlist 必须有退出条件，不能变成永久豁免**：每条附一句「为什么安全」（如 `innerHTML=''` 是清空、纯静态常量、非后端字段），并在测试文件里写死 `ALLOWLIST_MAX = N`；断言每条 reason 非空且 `len(allowlist) <= ALLOWLIST_MAX`。**只许减不许增**——要新增一条，就得同时调低上限，等于逼改的人当场解释清楚或者去修代码。
+
+**验收标准**
+
+- 新测试本地跑：allowlist 之外 0 处；CI `pytest` 全绿。
+- 反向验证：临时在 `app.js` 插 `mc.innerHTML = d.user_name;` → 测试红；改成 `${esc(d.user_name)}` → 绿。
+- `grep -rn "innerHTML\|textContent" tests/` 不再只有 `test_dsh_task_detail.py` 一处。
+
+**风险**
+
+- 纯文本扫描会误报：静态 HTML 里的 `${}` 是常量、`innerHTML=''` 是清空、多行模板拼接难解析。判定只认「后端字段名 + 未 esc」两类信号，别做成「所有 `${}` 必须 esc()」，否则没人愿意维护。
+- `esc()` 不是完整 HTML 净化（属性里的 `javascript:` 之类不管），这条只守「文本进 HTML」；别把这条测试当安全证明。
+
+### R23 · Go 重写主逻辑评估：先砍 DSH，再谈 Go
+
+**状态**：评估完成 · **结论**：暂缓重写；先做 R20 + 依赖瘦身，拿到 ~500MB 基线后再用 R23.4 的回放 harness 决策 · **成本**：大（若做，估 8–12 人周 + 影子期）
+
+**一句话**：2.84GB 里 1.76GB 是 DSH，砍掉后镜像约 500MB，Go 只剩约 460MB 边际；并发实测 3 个月峰值 6 个在飞（线程池 12），没有排队证据；重写真正贵的是 13.8k 行测试背后用线上事故换来的规则。
+
+#### R23.1 收益边界：别把 DSH 的账算给 Go
+
+| 步骤 | 镜像 | 依据 |
+|---|---|---|
+| 现状 | 2.84GB | 线上实测 |
+| 砍 DSH（apt+Node+pnpm+`@deepseek-ai/dsh` 单层 1.76GB） | ~1.08GB | 2.84 − 1.76 |
+| 去 pip 层（293MB）+ Python 运行时（130MB）+ 为 lxml 装的编译链/系统库 | ~500MB | Chief 口径 |
+| Go（distroless/scratch + 静态二进制，估 30–50MB） | ~40–50MB | 估算，需实测 |
+| **Go 边际** | **~450–460MB** | 只在砍完 DSH 之后才成立 |
+
+- 内存：机器人容器 130.3MB（QQ 147.9MB、llbot 12.4MB 不计）。Go 版同负载估 **50–80MB**（net/http + database/sql + 一个 sqlite 驱动；pure-Go sqlite 会让二进制约 +10–15MB），**省 50–80MB**。相对 1.6GB 主机、已用 930MB / swap 620MB，这是缓解不是翻盘；OOM 先按 R13 设上限更便宜。
+- 不进镜像账的：`stickers` 1.5GB、`backups` 435MB 是卷不是层，别拿来凑「瘦身」。
+- 结论：砍 DSH 是**运维和用户都能感知**的收益（2.84→1.08GB，零代码重写）；Go 是在这之上再省 460MB 镜像 + 60MB 内存，属锦上添花。
+
+#### R23.2 并发：实测没有瓶颈
+
+数据：只读库 `ai_calls` 22,677 条（2026-09-11 → 2026-12-18 22:45），成功 22,624，失败 53（**0.23%**）。
+
+- 延迟：p50 **1,121ms**、p90 2,396、p95 **3,042**、p99 4,597、max 48,112（视觉单次异常）；`chat` 8,758 条 p50 **1,432** / p95 3,353；`vision` 5,254 条 p50 1,104。
+- 真实并发（按 `timestamp` + `latency_ms` 算区间重叠）：**峰值 6 个同时在飞**，只出现 1 次（2026-10-27 10:24:18）；**79.2% 的调用开始时 0 个在飞**，18.8% 时 1 个，≥3 个共 431 次（1.9%）。
+- 线程：`main.py:192` `ThreadPoolExecutor(max_workers=12)`；`docker-compose.yml:59` waitress `--threads=16`；摄取峰值 **38 条消息/分钟**（`group_messages` 按分钟分桶）。
+- 失败构成：ConnectionError 47、503×3、ReadTimeout 1、522×1、ChunkedEncodingError 1，**0 次 429**。全是上游抖动，不是本地排队或线程耗尽。
+- 结论：**Go 不解决并发**。省下的是每请求毫秒级 CPU，藏在 1.1–1.5s 的上游延迟里；线程换 goroutine 不会让任何一条回复变快。真正的上限是上游（DeepSeek 延迟 / Gemini 5 rpm），换语言不动它。
+- 反证条件：出现「同秒 >12 个在飞」「429/超时随流量线性上升」「日志显示 submit 后等线程」，才说明本地是瓶颈。目前 3 个月 0 条。
+- 附带：若以后切 `AI_PROVIDER=antigravity`，并发上限**设计上就是 1**（`antigravity_provider.py:50` 模块锁 + 每次起 localharness 子进程 RSS 150MB+），Go 更帮不上。
+
+#### R23.3 重写成本的大头：测试背后的踩坑规则
+
+- 规模：后端 14,652 行 / 30 模块 / 93 个 DB 方法 / 18 个工具；测试 13,833 行、2,069 条 assert、当前收集 1,197 条（60 文件；**你说的 1,193 是删完 dsh/voice/web_search 的数**）。测试行数 ≈ 代码的 **0.94 倍**。
+- **53/59 个测试文件直接 `import` 应用模块**（只有 6 个是纯 HTTP/契约），Go 版不能复用，只能按规则重写。
+
+| 规则 | 载体（文件:条数） | 怎么来的（为什么不能丢） |
+|---|---|---|
+| 断句 / 分句节奏 | `test_pacing_reply.py` 29 + `test_chat_style_and_history.py` 22 | R19：25/30 条长回复整段发出；模型改换行后旧 splitter 规则全部失效 |
+| persona 防泄露 | `test_persona_integrity.py` 44 | 被连问三次后真的把整段人设贴出去；40 字窗口 + 标题白名单是后补的 |
+| 人格分层 / 傲娇 / 问句禁令 / 渐进敷衍 | `test_progressive_temper.py` 59 | 线上反馈「太凶 / 太爱反问」，反复改写；测试用章节标题当边界 |
+| 好感度事件制 | `test_affection_events.py` 42 + `test_stage6_profile_affection.py` 9 | 旧积分制工具调用无上限、判官 ±2 无总量，最后改事件制 |
+| 频率限制 | `test_rate_limiter.py` 24 | 滑动窗口、双模式组合、可注入时钟 |
+| 引用 / 换人 | `test_quote_and_context.py` 72 + `test_reply_context.py` 25 | LLBot 只发 `{"id"}`，引用感知曾完全没生效；B 引用 A 的消息被当成 A |
+| 历史完整性 | `test_history_integrity.py` 19 | 596 条空 assistant（自回工具不落历史），下一轮接不上 |
+| 功能下线不许长回来 | `test_feature_removal.py` 38 + `test_learning_removed.py` 9 | 删实现留清单 = 模型调不存在的工具 |
+| 记忆分层 / 摘要注入 | `test_memory_service.py` 41 + `test_memory_extraction.py` 34 + `test_memory_prompt.py` 6 + `test_memory_schema.py` 10 + `test_memory_eval.py` 23 + `test_memory_probe.py` 17 + `test_main_memory.py` 7 | `profile_memories` 长期 0 条（只在画像时提取）；摘要注入要防指令 |
+| 上游怪异行为 | `test_llbot_response.py` 2 + `test_music_tool.py` 11 | OneBot 失败也回 HTTP 200；卡片签名失败仍写成功日志 |
+| 能力层 / 降级 | `test_ai_capabilities.py` 19 + `test_ai_server.py` 35 + `test_antigravity_provider.py` 37 | 开关开了但没装 SDK，业务层拿到错参数 |
+| 计费口径 | `test_ai_metrics.py` 21 | 峰谷价按 UTC 判，`timestamp` 是本地时间 |
+| 日常规则 / 配额 | `test_tarot_daily_limit.py` 16 + `test_group_tools.py` 42 | 一人一天一张牌，重抽就失去意义 |
+| 安全 | `test_security.py` 11 + `test_webhook_limit.py` 4 + `test_dashboard_auth.py` 4 | 密码进 docker logs、未鉴权大包 OOM、XSS 转义 |
+| 部署约束 | `test_deploy_scripts.py` 19 | 不许 `--delete`、不许 rebuild、先快照 |
+| API 契约 | `test_dashboard_api_contract.py` 5 + `test_profiles_api.py` 7 | 字段改名只靠人眼审查 |
+| 文档可执行 | `test_ai_provider_docs.py` 5 | `created_at` 实际叫 `timestamp`，三轮人眼才发现 |
+| 工具调度兜底 | `test_tool_dispatch_fallback.py` 3 | `ROUTES.get` 取不到就 `continue`，整轮沉默 |
+
+- 估算：这不是 14.6k 行翻译，是「读懂 13.8k 行测试 + 注释里的几十次线上事故，再在 Go 里重建行为」。1 个熟 Go 的人：功能对等 **5–8 周**，测试/影子/切流 **+3–4 周**，合计 **8–12 人周**。风险不在写代码，在**没人记得那条规则为什么存在**。
+
+#### R23.4 迁移策略：影子运行可行，但先回放、后镜像
+
+- 阻塞点：LLBot 只配一个 webhook（`llbot_config/config_1954283072.json:67` → `http://kirikobot:5000`）。影子要前置 relay（nginx 或 Go 小代理）fanout；改 webhook 要动 llbot 配置并重启（掉线风险，放低峰）。
+- 影子必须全局 DRY_RUN：出站全 stub（文字/图片/文件/语音/撤回）、DB 写走快照副本、scheduler 不启动、塔罗日限不消耗、affection/judge 不落库、记忆摘要不生成。否则双跑 = 双回复 / 双好感 / 双提醒。
+- 比对分四层：① 工具名 + 参数（归一化后精确比）② 发送条数 / 分段（splitter 是纯函数）③ 落库行 / 字段 / 增量 ④ 文本抽 100 条做 LLM judge + 人工抽检。延迟和 token 只记录不判定。
+- 样本量：近 30 天 1,239 轮（中位 37/天、峰值 104/天），工具轮只占 **4%**（50/1239）。要证「行为差异 ≤1% 且 0 次」、95% 置信，n≈300（rule of three）；要覆盖场景建议 **≥800 轮**：500 轮自然分层（群/私聊/引用/图片/空消息/连续追问）+ 200 轮强制工具（18 个各 ≥10）+ 100 轮长回复（>50 字，专测 splitter）。
+- 成本：按 chat 均值 6,957 prompt / 140 completion token，**1,000 轮 ≈ $0.53**（off-peak 默认价），裁判 <$10。钱不是问题，搭 harness 才是。
+- 时长：离线回放 1–2 天先跑通；自然流量 500 轮 ≈ **13 天**（37/天），再镜像 7 天。切流按 `group_id` 白名单先切 1 个测试群，回滚 = 改 relay 路由（30 秒），不动 LLBot。
+- 验收门槛：800 轮 0 条工具/分段/落库差异；文本 judge 非劣效（Go 不低于 Python −5%）；影子期 prod 无新增 5xx/OOM；回滚演练 1 次成功。
+
+#### R23.5 Go 真正能治的病（工程账，别混进镜像/内存表）
+
+- 依赖漂移：requirements 没锁；线上实测多装 `lxml 5.4.0 / numpy 2.4.6 / scipy 1.17.1`，都不在 requirements；`lxml` 在 requirements 里但**全仓没有任何 import**（只出现在 `requirements.txt:6`）——今天 3.15 没 wheel 卡住的就是它。Go：`go.sum` 锁死、静态二进制、交叉编译。
+- Python 版本三地不一致：本地 **3.15.2**、镜像 **3.11.18**、文档写 3.11（R10）。
+- 镜像里为 lxml 装了 `gcc / libxml2-dev / libxslt-dev`（`Dockerfile:3-10`），可随 lxml 一起走；Go 版 distroless 不带编译链。
+- 部署：现在 rsync `.py` + 禁 rebuild；Go 是编译一次扔一个二进制，回滚 = 换二进制，无 pip/venv。
+- **但这些大半也能在 Python 侧治**：删无用依赖与 tts 死代码（R16）、锁 requirements、多阶段镜像、DSH 拆层。做完之后，Go 的工程收益只剩「单二进制 / 构建确定性 / 冷启动」，值不值看团队 Go 熟练度。
+- 反方向成本：Antigravity SDK 是 **Python-only**（`antigravity_provider.py:1-40`），每次起 localharness 子进程 RSS 150MB+；仓库已合并（`b91ccf0`），线上 `AI_PROVIDER` 未设 = deepseek。若以后切 antigravity，Go 版要么带 Python sidecar（单二进制和内存收益一起没），要么重写 Gemini 调用 + 工具循环（新风险面）。**Go 重写和 Antigravity 迁移是互斥方向，先定这条。**
+
+#### R23.6 建议（ROI 顺序）
+
+1. 先做 R20（砍 DSH）+ 依赖瘦身：镜像 2.84GB → ~500MB，不动一行业务逻辑。
+2. 并发不动：数据不支持「重写能提速」。
+3. 想要单二进制/构建确定性：先让 Go 吃边缘层（webhook relay、健康检查、部署脚本），主逻辑后置；或先搭 800 轮回放 harness，用差异数据决定。
+4. 真要重写：先写行为契约（工具/分段/落库/文案），测试从契约生成，不从 Python 单测翻译；否则会把踩过的坑再踩一遍。
+
+**风险**：把 R20 的收益误记成 Go；用 2.84GB 做基线谈边际；忽略 Antigravity 的 Python 依赖；影子双写污染好感度/提醒。
+
 ## 1. 决策记录（采纳 / 否决 / 暂缓）
 
 | 决定 | 结论 | 原因 |
@@ -527,6 +703,15 @@
 | R19 分句回归修在 splitter，而不是要求模型改回句号 | **已采纳** | 模型改用换行断句是自然演化；让模型回退会牺牲排版，且在提示词里加硬规则会继续漂。改 splitter 的边界判定更稳、可单测 |
 | DSH 超级大脑整体下线（R20），工具 20→18 | **已采纳** | 线上已休眠（最后任务 11-14，之后无新行）；迁移后新 provider 无文件写工具，`last_artifact:*` 无生产者，`send_file` 只剩道歉；DB 表/列/54 行历史与 `app_state` 键全留，只回滚代码 |
 | 移除 DSH 时把 `tool_usage` 的 6 个可观测列一起删掉 | **否决** | SQLite 删列要重建表，风险大于收益；列有默认值，留着的成本是 0，回滚还要用 |
+| 现在就 Go 重写主逻辑 | **暂缓** | 2.84GB 里 1.76GB 是 DSH，砍完 Go 边际只有 ~460MB 镜像 / 50–80MB 内存；并发实测峰值 6 个在飞（线程池 12），无排队证据；13.8k 行测试、53/59 文件直连内部 API，重写等于把线上事故规则重踩一遍。先做 R20 + 依赖瘦身，再用 ≥800 轮回放决定 |
+
+## 1.1 已移除 / 待清理（对账用，不排期）
+
+| 对象 | 现状 | 来源 | 口径 |
+|---|---|---|---|
+| `tests/test_dsh_task_detail.py` | 7 → 5 条（−2） | `14e3ba6` | 少的 2 条是 `TestDshDetailFrontendSafety` 的前端安全断言，**测的对象（`v.textContent = value` / `row.dataset.taskId` / `box.addEventListener('click'`）随 R20 前端删除，不是覆盖率下降**。接口测试 5 条原样保留。以后有人拿测试条数变少说事，以此为准。 |
+| 面板 DSH 前端 | 已移除 | `14e3ba6`（`feat/dashboard-dsh-removal-r20`） | `dashboard.html` 侧栏 −3、`app.js` −202（`dshHTML`/`loadDshTasks`/`renderDshTasks`/`bindDSH`/`DshTaskFilters`/`dshFmtMs`/路由 case/PAGE_META）、`app.css` −38；4 条 `/api/dsh/*` 契约保留为 `panel:false`，等后端删路由。 |
+| R20 后端与线上遗留 | 待清理 | 本文件 R20 | `dsh_client.py` / `dsh_deliver.py` / `dsh_plugins.py`、容器内 `/usr/bin/dsh`、`/root/kirikobot/KirikoBot/` 下同名三文件（deploy.sh 不删远端）。归 R20 后端 PR，不在本条排期。 |
 
 ## 2. 证据采集（可复现）
 
