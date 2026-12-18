@@ -141,3 +141,58 @@ def test_startup_line_names_antigravity_when_it_runs(monkeypatch):
     line = ai_capabilities.startup_line()
     assert line.startswith("AI provider: antigravity")
     assert Config.ANTIGRAVITY_MODEL in line
+
+
+# ── filter_tools：模型看不到就调不了 ──────────────────────
+# 光声明 supports_balance 没有消费者，等于没声明：切到没有余额接口的后端后，
+# 模型照样调 check_balance，查回来的是另一家的余额。
+
+def _tool(name: str) -> dict:
+    return {"type": "function", "function": {"name": name, "parameters": {}}}
+
+
+def test_balance_tool_is_dropped_when_backend_has_no_balance(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
+    _fake_available(monkeypatch, True)
+
+    names = [t["function"]["name"] for t in ai_capabilities.filter_tools(
+        [_tool("check_balance"), _tool("tarot"), _tool("send_file")]
+    )]
+    assert names == ["tarot", "send_file"]
+
+
+def test_balance_tool_survives_on_the_default_backend(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    _fake_available(monkeypatch, False)
+
+    names = [t["function"]["name"] for t in ai_capabilities.filter_tools(
+        [_tool("check_balance"), _tool("tarot")]
+    )]
+    assert names == ["check_balance", "tarot"]
+
+
+def test_fallback_backend_keeps_the_balance_tool(monkeypatch):
+    """开关是 antigravity 但实际回落 deepseek：余额查询是真的能用的。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
+    _fake_available(monkeypatch, False)
+
+    assert ai_capabilities.tool_allowed("check_balance") is True
+
+
+def test_tools_without_a_declared_requirement_are_always_allowed(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
+    _fake_available(monkeypatch, True)
+
+    assert ai_capabilities.tool_allowed("send_file") is True
+    assert ai_capabilities.tool_allowed("tarot") is True
+
+
+def test_filter_tools_keeps_order(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity")
+    _fake_available(monkeypatch, True)
+
+    order = ["a", "check_balance", "b", "c"]
+    names = [t["function"]["name"] for t in ai_capabilities.filter_tools(
+        [_tool(n) for n in order]
+    )]
+    assert names == ["a", "b", "c"]
