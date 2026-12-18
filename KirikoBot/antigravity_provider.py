@@ -77,15 +77,51 @@ def enabled() -> bool:
     return str(getattr(Config, "AI_PROVIDER", "deepseek")).lower() == "antigravity"
 
 
+# 静默回落是最难查的一类故障：开关开着、机器表面一切正常，只是实际没在用它。
+# 每个原因只告警一次；状态恢复时清空，重新计数。
+_WARNED: set[str] = set()
+
+
+def _warn_once(reason: str, message: str) -> None:
+    if reason in _WARNED:
+        return
+    _WARNED.add(reason)
+    logger.warning(message)
+
+
+def unavailable_reason() -> str:
+    """为什么没在跑 antigravity；可用时返回空串。"""
+    if not enabled():
+        return "AI_PROVIDER 未开启 antigravity"
+    if _WEDGED:
+        return "harness 已被判定卡死并停用，重启服务可恢复"
+    if not getattr(Config, "GEMINI_API_KEY", ""):
+        return "GEMINI_API_KEY 为空"
+    if _load_sdk() is None:
+        return "未安装 google-antigravity（可选依赖，见 requirements-optional.txt）"
+    return ""
+
+
+def active_reason() -> str:
+    """启动日志用：一行说清现在是谁在跑、为什么。"""
+    reason = unavailable_reason()
+    if reason:
+        return f"回落到默认 provider：{reason}"
+    return f"AI_PROVIDER=antigravity，model={Config.ANTIGRAVITY_MODEL}"
+
+
 def available() -> bool:
     """真正可用：开关打开、SDK 能导入、有 key、harness 没被判定卡死。"""
-    if not enabled():
+    reason = unavailable_reason()
+    if reason:
+        # 只有「开关开着却没用上」才值得告警；默认走本地 HTTP 是正常状态。
+        if enabled():
+            _warn_once(reason, f"antigravity 未启用，已回落：{reason}")
         return False
-    if _WEDGED:
-        return False
-    if not getattr(Config, "GEMINI_API_KEY", ""):
-        return False
-    return _load_sdk() is not None
+    if _WARNED:
+        _WARNED.clear()
+        logger.warning("antigravity 恢复可用，切回 SDK 路径")
+    return True
 
 
 _SDK_CACHE: dict[str, Any] | None = None

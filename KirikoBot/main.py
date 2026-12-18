@@ -32,6 +32,7 @@ from ai_tools_list import AiTools
 from config import Config
 import ai_capabilities
 import ai_metrics
+import antigravity_provider
 import dashboard_auth
 from chat_history import load_history, save_turn
 import memory_service
@@ -108,6 +109,14 @@ try:
         logger.info("启动时将 %d 条遗留 DSH running 任务标记为 interrupted", _stale_dsh)
 except Exception:
     logger.debug("标记遗留 DSH 任务失败", exc_info=True)
+
+
+# 启动时打一行「现在是谁在跑」。SDK 没装 / 没 key 时 antigravity 会静默回落，
+# 不报一句的话，线上只能靠猜。
+try:
+    logger.info("AI provider: %s (model=%s)", antigravity_provider.active_reason(), Config.AI_MODEL)
+except Exception:
+    logger.debug("provider 状态日志失败", exc_info=True)
 
 
 def _sweep_stale_dsh_tasks() -> None:
