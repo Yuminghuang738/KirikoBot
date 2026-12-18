@@ -77,10 +77,6 @@ def record(
             "latency_ms": max(0, int(latency_ms)),
             "success": 1 if success else 0,
             "error": str(error)[:200],
-            # UTC hour/weekday decide peak vs off-peak pricing; storing them
-            # avoids re-deriving timezone shifts at query time.
-            "utc_hour": time.gmtime().tm_hour,
-            "utc_weekday": time.gmtime().tm_wday,
         }
         entry.update(extract_usage(usage))
         _sink(entry)

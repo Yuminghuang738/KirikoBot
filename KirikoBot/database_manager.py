@@ -1541,36 +1541,11 @@ class DatabaseManager:
 
     # ── AI usage metrics ─────────────────────────────────
 
-    # Peak hours are 01:00-04:00 and 06:00-10:00 UTC, Mon-Fri; off-peak is half.
-    _PEAK_HOURS = (1, 2, 3, 6, 7, 8, 9)
-
-    @classmethod
-    def _is_peak(cls, utc_hour: Any, utc_weekday: Any) -> bool:
-        try:
-            hour, weekday = int(utc_hour), int(utc_weekday)
-        except (TypeError, ValueError):
-            return False
-        return weekday < 5 and hour in cls._PEAK_HOURS
-
-    @classmethod
-    def estimate_cost_usd(cls, *, cache_hit: int, cache_miss: int, output: int,
-                          utc_hour: Any = None, utc_weekday: Any = None) -> float:
-        """Cost estimate in USD from Config's per-1M rates (off-peak halved)."""
-        from config import Config
-
-        factor = 1.0 if cls._is_peak(utc_hour, utc_weekday) else 0.5
-        return (
-            cache_hit / 1_000_000 * Config.AI_PRICE_CACHE_HIT
-            + cache_miss / 1_000_000 * Config.AI_PRICE_CACHE_MISS
-            + output / 1_000_000 * Config.AI_PRICE_OUTPUT
-        ) * factor
-
     def record_ai_call(self, entry: dict[str, Any]) -> None:
         """Append one instrumented API call (see ai_metrics.record)."""
         cols = ("source", "kind", "model", "provider", "group_id", "prompt_tokens",
                 "completion_tokens", "reasoning_tokens", "cache_hit_tokens",
-                "cache_miss_tokens", "latency_ms", "success", "error",
-                "utc_hour", "utc_weekday")
+                "cache_miss_tokens", "latency_ms", "success", "error")
         self.deposit(
             "ai_calls",
             "(" + ", ".join(cols) + ")",
@@ -1585,8 +1560,7 @@ class DatabaseManager:
             rows = self.fetch_data(
                 "SELECT timestamp, source, kind, model, prompt_tokens, "
                 "       completion_tokens, reasoning_tokens, cache_hit_tokens, "
-                "       cache_miss_tokens, latency_ms, success, error, "
-                "       utc_hour, utc_weekday "
+                "       cache_miss_tokens, latency_ms, success, error "
                 "FROM ai_calls WHERE timestamp >= datetime('now','localtime',?) "
                 "ORDER BY id DESC LIMIT 20000",
                 (f"-{hours} hours",),
@@ -1600,7 +1574,7 @@ class DatabaseManager:
             "totals": {"calls": 0, "failed": 0, "success_rate": 100.0,
                        "prompt_tokens": 0, "completion_tokens": 0,
                        "reasoning_tokens": 0, "cache_hit_tokens": 0,
-                       "cache_miss_tokens": 0, "tokens": 0, "cost_usd": 0.0},
+                       "cache_miss_tokens": 0, "tokens": 0},
             "latency": {"avg_ms": 0, "p50_ms": 0, "p95_ms": 0, "max_ms": 0},
             "by_source": [],
             # Always 24 buckets so consumers never special-case the empty shape.
@@ -1612,27 +1586,24 @@ class DatabaseManager:
 
         totals = {"calls": len(rows), "failed": 0, "prompt_tokens": 0,
                   "completion_tokens": 0, "reasoning_tokens": 0,
-                  "cache_hit_tokens": 0, "cache_miss_tokens": 0, "cost_usd": 0.0}
+                  "cache_hit_tokens": 0, "cache_miss_tokens": 0}
         latencies: list[int] = []
         by_source: dict[str, dict[str, Any]] = {}
         hourly = {h: {"hour": h, "calls": 0, "tokens": 0} for h in range(24)}
         errors: list[dict[str, Any]] = []
 
         for (ts, source, kind, model, pt, ct, rt, hit, miss, latency,
-             success, error, uhour, uwday) in rows:
+             success, error) in rows:
             pt, ct, rt = int(pt or 0), int(ct or 0), int(rt or 0)
             hit, miss = int(hit or 0), int(miss or 0)
             latency = int(latency or 0)
             tokens = pt + ct
-            cost = self.estimate_cost_usd(cache_hit=hit, cache_miss=miss,
-                                          output=ct, utc_hour=uhour, utc_weekday=uwday)
 
             totals["prompt_tokens"] += pt
             totals["completion_tokens"] += ct
             totals["reasoning_tokens"] += rt
             totals["cache_hit_tokens"] += hit
             totals["cache_miss_tokens"] += miss
-            totals["cost_usd"] += cost
             if not success:
                 totals["failed"] += 1
                 if len(errors) < 10:
@@ -1643,12 +1614,11 @@ class DatabaseManager:
 
             bucket = by_source.setdefault(source or "unknown", {
                 "source": source or "unknown", "calls": 0, "failed": 0,
-                "tokens": 0, "cost_usd": 0.0, "latency_ms": 0,
+                "tokens": 0, "latency_ms": 0,
             })
             bucket["calls"] += 1
             bucket["failed"] += 0 if success else 1
             bucket["tokens"] += tokens
-            bucket["cost_usd"] += cost
             bucket["latency_ms"] += latency
 
             hour = int(str(ts)[11:13]) if ts else 0
@@ -1665,11 +1635,9 @@ class DatabaseManager:
 
         for bucket in by_source.values():
             bucket["avg_ms"] = round(bucket["latency_ms"] / bucket["calls"]) if bucket["calls"] else 0
-            bucket["cost_usd"] = round(bucket["cost_usd"], 4)
             bucket.pop("latency_ms", None)
 
         totals["tokens"] = totals["prompt_tokens"] + totals["completion_tokens"]
-        totals["cost_usd"] = round(totals["cost_usd"], 4)
         totals["success_rate"] = round(
             (totals["calls"] - totals["failed"]) / totals["calls"] * 100, 1
         ) if totals["calls"] else 100.0
