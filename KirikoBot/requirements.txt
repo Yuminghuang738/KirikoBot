@@ -6,5 +6,6 @@ waitress>=2.1,<4.0
 lxml>=5.0,<6.0
 Pillow>=10.0,<13.0
 imagehash>=4.3,<5.0
-# AI 调用层可切 Antigravity SDK（AI_PROVIDER=antigravity）；默认不走，装了也不影响 deepseek。
-google-antigravity>=0.1.24
+# google-antigravity 已从这里移出：那 132MB harness 生产里用不上（agy 在阿里云
+# 成都连不上 Google，登录态在 D-Bus keyring 里）。需要跑 antigravity_provider
+# 的参考实现时手动 `pip install google-antigravity`，代码是惰性导入的，装了才生效。

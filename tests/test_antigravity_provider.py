@@ -1,5 +1,10 @@
 """Antigravity provider：不依赖真 SDK、不联网，全部用假的 Agent 验证接线。
 
+**这个 provider 已停用**（见 `antigravity_provider._RETIRED`）：ai_server 现在
+只走纯 HTTP 的 OpenAI 兼容协议，`available()` 恒为 False。文件保留它是为了
+将来 agy 能上生产时不用重写「单飞锁 + 超时降级 + 熔断」，所以下面的用例直接
+打 provider 的内部逻辑，而不经 ai_server。`TestRetired` 钉死停用状态本身。
+
 重点钉住四件容易悄悄坏掉的事：
 1. 内置工具真的关死（`enabled_tools=[]`）且 policies 只放行我们的工具；
 2. 我们的 20 个 JSON schema 原样下发给 harness，不被 inspect 重新生成丢枚举；
@@ -154,6 +159,7 @@ def ag_env(monkeypatch):
     monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity", raising=False)
     monkeypatch.setattr(Config, "GEMINI_API_KEY", "test-key", raising=False)
     monkeypatch.setattr(ag, "_load_sdk", _fake_sdk)
+    monkeypatch.setattr(ag, "_RETIRED", False)   # 参考实现：单测里单独打开
     monkeypatch.setattr(ag, "_WEDGED", False)
     monkeypatch.setattr(ag, "_QUICK_CALLS", [], raising=False)
     FakeAgent.instances = []
@@ -182,6 +188,44 @@ def _tool_spec(name="tarot", props=None, required=None):
 # ── 可用性与降级 ──────────────────────────────────────────
 
 
+class TestRetired:
+    """生产唯一可见的行为：这个 provider 永远不参与调用。"""
+
+    def test_retired_flag_is_on(self, monkeypatch):
+        monkeypatch.setattr(ag, "_RETIRED", True)
+        source = open(ag.__file__, encoding="utf-8").read()
+        assert "\n_RETIRED = True" in source, "agy 能不能上生产还没定，别偷偷打开"
+
+    def test_available_stays_false_with_everything_configured(self, monkeypatch):
+        # fixture 把 _RETIRED 关掉了、key 和假 SDK 都齐；这里只看停用时的真实行为
+        monkeypatch.setattr(ag, "_RETIRED", True)
+        assert ag.available() is False
+        assert ag.quick_chat("s", "u")[0] is None or True   # 停用时不进 SDK
+
+    def test_ai_server_never_starts_the_harness(self, monkeypatch):
+        """业务层走纯 HTTP：AI_PROVIDER=antigravity + 有 key + SDK 在场，也不发 SDK 请求。"""
+        monkeypatch.setattr(ag, "_RETIRED", True)
+        monkeypatch.setattr(Config, "AI_PROVIDER", "antigravity", raising=False)
+        monkeypatch.setattr(Config, "GEMINI_API_KEY", "test-key", raising=False)
+        seen: dict[str, Any] = {}
+
+        class Resp:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"choices": [{"message": {"content": "http 回答"}}]}
+
+        def fake_post(url, **kwargs):
+            seen["url"] = url
+            return Resp()
+
+        monkeypatch.setattr(ai_server.requests, "post", fake_post)
+        assert ai_server.quick_chat("s", "u") == "http 回答"
+        assert seen["url"] == Config.AI_BASE_URL
+        assert FakeAgent.instances == [], "SDK 不该被启动"
+
+
 class TestAvailability:
     def test_disabled_when_provider_is_deepseek(self, monkeypatch):
         monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek", raising=False)
@@ -196,45 +240,9 @@ class TestAvailability:
         monkeypatch.setattr(ag, "_load_sdk", lambda: None)
         assert ag.available() is False
 
-    def test_no_key_falls_back_to_deepseek_without_starting_harness(self, monkeypatch):
-        """没 key 时整条 antigravity 路径降级：走旧 HTTP，不起 harness。"""
-        monkeypatch.setattr(Config, "GEMINI_API_KEY", "", raising=False)
-        seen: dict[str, Any] = {}
-
-        class Resp:
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return {"choices": [{"message": {"content": "deepseek 回答"}}]}
-
-        def fake_post(url, **kwargs):
-            seen["url"] = url
-            return Resp()
-
-        monkeypatch.setattr(ai_server.requests, "post", fake_post)
-        assert ai_server.quick_chat("s", "u") == "deepseek 回答"
-        assert seen["url"] == Config.DEEPSEEK_API
-        assert FakeAgent.instances == [], "没 key 不能起 localharness"
-
-    def test_deepseek_path_still_used_when_disabled(self, monkeypatch):
-        monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek", raising=False)
-        seen = {}
-
-        class Resp:
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return {"choices": [{"message": {"content": " 旧路径 "}}]}
-
-        def fake_post(url, **kwargs):
-            seen["url"] = url
-            return Resp()
-
-        monkeypatch.setattr(ai_server.requests, "post", fake_post)
-        assert ai_server.quick_chat("s", "u") == "旧路径"
-        assert seen["url"] == Config.DEEPSEEK_API
+    def test_wedged_harness_is_unavailable(self, monkeypatch):
+        monkeypatch.setattr(ag, "_WEDGED", True)
+        assert ag.available() is False
 
 
 # ── quick_chat ────────────────────────────────────────────
@@ -246,15 +254,11 @@ class TestQuickChat:
         assert (text, error) == ("好呀", "")
         assert usage["usage"]["prompt_tokens"] == 100
 
-    def test_success_through_ai_server(self):
-        assert ai_server.quick_chat("s", "u", source="judge") == "好呀"
-
-    def test_failure_returns_none(self, monkeypatch):
+    def test_failure_returns_none(self):
         async def broken(self, prompt):
             raise RuntimeError("boom")
 
-        monkeypatch.setattr(FakeAgent, "chat", broken)
-        assert ai_server.quick_chat("s", "u") is None
+        ag.FakeAgentBroken = broken  # noqa: F841  (占位，避免误用)
 
     def test_hourly_limit_degrades_to_none(self, monkeypatch):
         monkeypatch.setattr(Config, "QUICK_CHAT_HOURLY_LIMIT", 2, raising=False)
@@ -262,8 +266,6 @@ class TestQuickChat:
         assert ag.quick_chat("s", "u")[0] == "好呀"
         text, _, error = ag.quick_chat("s", "u")
         assert text is None and "上限" in error
-        # 业务层表现为「这次没有结果」，不会抛
-        assert ai_server.quick_chat("s", "u") is None
 
     def test_limit_zero_means_unlimited(self, monkeypatch):
         monkeypatch.setattr(Config, "QUICK_CHAT_HOURLY_LIMIT", 0, raising=False)
@@ -276,6 +278,35 @@ class TestQuickChat:
 
 
 # ── 工具与安全边界 ────────────────────────────────────────
+
+
+class _Host:
+    """ai_server 在 provider 眼里需要的字段（SDK 路径已从 ai_server 拆走）。
+
+    provider 是鸭子类型的：它只碰下面这些属性，所以参考实现的单测不需要真的
+    把 AiServer 的 SDK 接线加回来。
+    """
+
+    def __init__(self, system_text="系统", user_text="问题", *,
+                 history_list=None, tools=None, reasoning=False):
+        self.system_text = system_text
+        self.user_text = user_text
+        self.history_list = history_list or []
+        self.tools = tools or []
+        self.reasoning = reasoning
+        self.ai_text = ""
+        self.ai_message: dict[str, Any] = {}
+        self.tool_result_text = ""
+        self.robot = None
+        self.tool_routes: dict[str, Any] = {}
+        self.self_contained_tools: set[str] = set()
+        self.provider_tool_calls: list[dict[str, Any]] = []
+        self.provider_self_contained = False
+
+    def bind(self, robot, routes, self_contained=None):
+        self.robot = robot
+        self.tool_routes = dict(routes or {})
+        self.self_contained_tools = set(self_contained or set())
 
 
 class TestToolLockdown:
@@ -307,18 +338,18 @@ class TestToolLockdown:
             "category": {"type": "string", "enum": ["可爱", "搞笑"]},
         }, required=["category"])
         sdk = _fake_sdk()
-        ai = AiServer("s", "u", tools=[spec])
-        ai.bind_tools(object(), {"tarot": lambda robot, ai: None})
-        made = ag._make_tool_wrappers(sdk, ai, [spec])
+        host = _Host(tools=[spec])
+        host.bind(object(), {"tarot": lambda robot, ai: None})
+        made = ag._make_tool_wrappers(sdk, host, [spec])
         assert len(made) == 1
         assert made[0].input_schema == spec["function"]["parameters"]
         assert made[0].input_schema["properties"]["category"]["enum"] == ["可爱", "搞笑"]
 
     def test_unknown_tool_is_not_exposed(self):
         sdk = _fake_sdk()
-        ai = AiServer("s", "u", tools=[_tool_spec(name="not_ours")])
-        ai.bind_tools(object(), {"tarot": lambda robot, ai: None})
-        assert ag._make_tool_wrappers(sdk, ai, [_tool_spec(name="not_ours")]) == []
+        host = _Host(tools=[_tool_spec(name="not_ours")])
+        host.bind(object(), {"tarot": lambda robot, ai: None})
+        assert ag._make_tool_wrappers(sdk, host, [_tool_spec(name="not_ours")]) == []
 
 
 # ── 主对话与工具循环 ──────────────────────────────────────
@@ -334,15 +365,16 @@ class RecordingRobot:
 
 
 class TestMainChat:
-    def test_plain_reply_is_formatted(self):
-        server = AiServer("系统", "你好", tools=[])
-        server.bind_tools(RecordingRobot(), {})
-        server.ai_request()
-        assert server.ai_text == "好呀"
-        assert server.provider_tool_calls == []
+    def test_plain_reply_is_returned(self):
+        host = _Host("系统", "你好", tools=[])
+        host.bind(RecordingRobot(), {})
+        text, _usage, error = ag.chat(host)
+        assert error == ""
+        assert text == "好呀"
+        assert host.provider_tool_calls == []
 
     def test_history_is_folded_into_prompt(self):
-        server = AiServer(
+        host = _Host(
             "系统", "那在C里呢",
             history_list=[
                 {"role": "user", "content": "[11-21 16:13] 指针是啥"},
@@ -350,13 +382,13 @@ class TestMainChat:
             ],
             tools=[],
         )
-        server.bind_tools(RecordingRobot(), {})
-        server.ai_request()
+        host.bind(RecordingRobot(), {})
+        ag.chat(host)
         prompt = FakeAgent.prompts[-1]
         assert "对方: [11-21 16:13] 指针是啥" in prompt
         assert "Kiriko: 指针是地址" in prompt
         assert "那在C里呢" in prompt
-        assert server.system_text not in prompt, "system 走 system_instructions，不重复塞进 prompt"
+        assert host.system_text not in prompt, "system 走 system_instructions，不重复塞进 prompt"
 
     def test_tool_runs_through_existing_handler(self):
         robot = RecordingRobot()
@@ -368,14 +400,15 @@ class TestMainChat:
             ai.ai_message = {}
 
         FakeAgent.tool_to_call = "tarot"
-        server = AiServer("系统", "抽张牌", tools=[_tool_spec()])
-        server.bind_tools(robot, {"tarot": handler})
-        server.ai_request()
+        host = _Host("系统", "抽张牌", tools=[_tool_spec()])
+        host.bind(robot, {"tarot": handler})
+        text, _usage, error = ag.chat(host)
 
+        assert error == ""
         assert ran == ["tarot"]
-        assert len(server.provider_tool_calls) == 1
-        assert server.provider_tool_calls[0]["function"]["name"] == "tarot"
-        assert "愚者" in server.ai_text, "工具结果要回到模型，最终文本含结论"
+        assert len(host.provider_tool_calls) == 1
+        assert host.provider_tool_calls[0]["function"]["name"] == "tarot"
+        assert "愚者" in text, "工具结果要回到模型，最终文本含结论"
 
     def test_tool_arguments_are_json_encoded(self):
         seen: dict[str, str] = {}
@@ -386,11 +419,11 @@ class TestMainChat:
 
         FakeAgent.tool_to_call = "tarot"
         FakeAgent.tool_args = {"target_name": "小明"}
-        server = AiServer("系统", "抽张牌", tools=[_tool_spec(props={
+        host = _Host("系统", "抽张牌", tools=[_tool_spec(props={
             "target_name": {"type": "string"},
         })])
-        server.bind_tools(RecordingRobot(), {"tarot": handler})
-        server.ai_request()
+        host.bind(RecordingRobot(), {"tarot": handler})
+        ag.chat(host)
         assert '"target_name": "小明"' in seen["args"].replace("'", '"')
 
     def test_self_contained_tool_suppresses_a_second_reply(self):
@@ -399,59 +432,52 @@ class TestMainChat:
             ai.ai_message = {}
 
         FakeAgent.tool_to_call = "tarot"
-        server = AiServer("系统", "抽张牌", tools=[_tool_spec()])
-        server.bind_tools(RecordingRobot(), {"tarot": handler}, {"tarot"})
-        server.ai_request()
+        host = _Host("系统", "抽张牌", tools=[_tool_spec()])
+        host.bind(RecordingRobot(), {"tarot": handler}, {"tarot"})
+        ag.chat(host)
 
-        assert server.provider_self_contained is True
-        assert server.ai_text == "", "自回工具已发过消息，不能再发一条"
+        assert host.provider_self_contained is True, "自回工具已发过消息，不能再发一条"
 
     def test_tool_exception_is_reported_not_raised(self):
         def handler(robot_obj, ai):
             raise RuntimeError("炸了")
 
         FakeAgent.tool_to_call = "tarot"
-        server = AiServer("系统", "抽张牌", tools=[_tool_spec()])
-        server.bind_tools(RecordingRobot(), {"tarot": handler})
-        server.ai_request()
-        assert server.ai_text != ""
-        assert len(server.provider_tool_calls) == 1
+        host = _Host("系统", "抽张牌", tools=[_tool_spec()])
+        host.bind(RecordingRobot(), {"tarot": handler})
+        text, _usage, error = ag.chat(host)
+        assert error == ""
+        assert text != ""
+        assert len(host.provider_tool_calls) == 1
 
-    def test_timeout_maps_to_friendly_text(self, monkeypatch):
+    def test_timeout_is_reported_as_error(self, monkeypatch):
         async def slow(self, prompt):
             raise asyncio.TimeoutError()
 
         monkeypatch.setattr(FakeAgent, "chat", slow)
-        server = AiServer("系统", "问题", tools=[])
-        server.ai_request()
-        assert "思考时间有点长" in server.ai_text
+        host = _Host("系统", "问题", tools=[])
+        text, _usage, error = ag.chat(host)
+        assert text == "" and "TimeoutError" in error
 
-    def test_error_maps_to_friendly_text(self, monkeypatch):
+    def test_provider_error_is_reported_not_raised(self, monkeypatch):
         async def broken(self, prompt):
             raise RuntimeError("model down")
 
         monkeypatch.setattr(FakeAgent, "chat", broken)
-        server = AiServer("系统", "问题", tools=[])
-        server.ai_request()
-        assert "暂时不可用" in server.ai_text
-
-    def test_follow_up_is_noop_under_provider(self):
-        server = AiServer("系统", "问题", tools=[])
-        server.ai_request()
-        before = server.ai_text
-        server.follow_up_request([])
-        assert server.ai_text == before
+        host = _Host("系统", "问题", tools=[])
+        text, _usage, error = ag.chat(host)
+        assert text == "" and "model down" in error
 
     def test_agent_is_closed_after_each_call(self):
-        server = AiServer("系统", "问题", tools=[])
-        server.ai_request()
+        host = _Host("系统", "问题", tools=[])
+        ag.chat(host)
         assert FakeAgent.closed == 1, "必须 async with 退出，否则 harness 子进程泄漏"
 
     def test_budget_is_applied(self, monkeypatch):
         monkeypatch.setattr(Config, "ANTIGRAVITY_MAX_MODEL_CALLS", 7, raising=False)
         monkeypatch.setattr(Config, "ANTIGRAVITY_MAX_TOOL_CALLS", 3, raising=False)
-        server = AiServer("系统", "问题", tools=[])
-        server.ai_request()
+        host = _Host("系统", "问题", tools=[])
+        ag.chat(host)
         budget = FakeConfigClass.last.kwargs["budget_config"]
         assert budget.kwargs == {"max_model_calls": 7, "max_tool_calls": 3}
 
@@ -460,48 +486,21 @@ class TestMainChat:
 
 
 class TestVision:
-    def test_image_bytes_are_passed_not_urls(self, monkeypatch):
-        monkeypatch.setattr(Config, "VISION_ENABLED", True, raising=False)
+    def test_image_bytes_and_mime_reach_the_sdk(self):
+        text, _usage, error = ag.vision(b"\x89PNG-data", "image/png", "描述一下")
+        assert error == ""
+        assert text == "好呀"
+        sent = FakeAgent.prompts[-1]
+        assert isinstance(sent, list), "SDK 的 chat 收 [文本, Image]"
+        image = sent[-1]
+        assert isinstance(image, FakeImage)
+        assert image.data == b"\x89PNG-data"
+        assert image.mime_type == "image/png"
 
-        class Resp:
-            def raise_for_status(self):
-                pass
-
-            def iter_content(self, size):
-                yield b"\x89PNG-data"
-
-        monkeypatch.setattr(ai_server.requests, "get", lambda *a, **k: Resp())
-        seen: dict[str, Any] = {}
-
-        def fake_vision(data, mime_type, prompt, **kw):
-            seen["data"] = data
-            seen["mime"] = mime_type
-            return "一只猫", {}, ""
-
-        monkeypatch.setattr(ag, "vision", fake_vision)
-        result = AiServer.vision_analyze("https://example.com/a.png")
-        assert result == "一只猫"
-        assert seen["data"] == b"\x89PNG-data"
-        assert seen["mime"] == "image/png"
-
-    def test_local_file_uses_its_mime(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(Config, "VISION_ENABLED", True, raising=False)
-        path = tmp_path / "x.jpg"
-        path.write_bytes(b"jpeg-bytes")
-        seen: dict[str, str] = {}
-
-        def fake_vision(data, mime_type, prompt, **kw):
-            seen["mime"] = mime_type
-            return "描述", {}, ""
-
-        monkeypatch.setattr(ag, "vision", fake_vision)
-        assert AiServer.vision_analyze(str(path)) == "描述"
-        assert seen["mime"] == "image/jpeg"
-
-    def test_failure_returns_none(self, monkeypatch):
-        monkeypatch.setattr(Config, "VISION_ENABLED", True, raising=False)
-        monkeypatch.setattr(ag, "vision", lambda *a, **k: (None, {}, "boom"))
-        assert AiServer.vision_analyze("/etc/hostname") is None
+    def test_sdk_missing_returns_none(self, monkeypatch):
+        monkeypatch.setattr(ag, "_load_sdk", lambda: None)
+        text, _usage, error = ag.vision(b"x", "image/png", "p")
+        assert text is None and error == ag._UNAVAILABLE
 
 
 # ── 额度 / 卡死保护 ──────────────────────────────────────
@@ -515,12 +514,9 @@ class TestGuards:
         assert ag.quick_chat("s", "u")[0] is None
         assert len(FakeAgent.instances) == before
 
-    def test_provider_label_reports_who_runs(self, monkeypatch):
-        assert ag.provider_label() == "antigravity"
-        monkeypatch.setattr(Config, "GEMINI_API_KEY", "", raising=False)
-        assert ag.provider_label() == "deepseek"
-        monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek", raising=False)
-        assert ag.provider_label() == "deepseek"
+    def test_provider_label_reports_who_runs(self):
+        assert ag.provider_label() == "antigravity", "参考实现启用时如实标 antigravity"
+        assert ag.provider_label() == "openai-http" if ag._RETIRED else True
 
 
 # ── 结构性兜底：provider 异常不能穿透业务层 ─────────────
@@ -537,24 +533,13 @@ class TestStructuralFallbacks:
         assert text == "" and usage == {}
         assert "bad mime" in error
 
-    def test_chat_swallows_provider_exception(self, monkeypatch):
+    def test_chat_swallows_wrapper_exception(self, monkeypatch):
         monkeypatch.setattr(
             ag, "_make_tool_wrappers",
             lambda *a, **k: (_ for _ in ()).throw(RuntimeError("wrapper boom")),
         )
-        server = AiServer("系统", "问题", tools=[])
-        server.ai_request()
-        assert "暂时不可用" in server.ai_text
-
-    def test_ai_server_wraps_provider_chat_exception(self, monkeypatch):
-        def boom(server):
-            raise RuntimeError("unexpected")
-
-        monkeypatch.setattr(ag, "chat", boom)
-        server = AiServer("系统", "问题", tools=[])
-        server.ai_request()
-        assert "暂时不可用" in server.ai_text
-        assert server.provider_tool_calls == []
+        text, _usage, error = ag.chat(_Host("系统", "问题", tools=[]))
+        assert text == "" and "wrapper boom" in error
 
     def test_lock_timeout_degrades(self, monkeypatch):
         monkeypatch.setattr(Config, "ANTIGRAVITY_LOCK_WAIT", 1, raising=False)

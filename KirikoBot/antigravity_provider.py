@@ -77,8 +77,30 @@ def enabled() -> bool:
     return str(getattr(Config, "AI_PROVIDER", "deepseek")).lower() == "antigravity"
 
 
+# 停用开关：True = 恒不可用，业务层永远走 OpenAI 兼容 HTTP。
+#
+# 实测（阿里云成都）：宿主机和容器里 `google.com` / `generativelanguage.
+# googleapis.com` 全部超时，请求出不去；登录态不在文件里，而在 D-Bus keyring
+# （zalando/go-keyring → org.freedesktop.secrets），容器没有 dbus、没有
+# gnome-keyring、没有 /run/user，`agy login --no-browser` 拿到的 token 无处
+# 安放。内存也不富裕：一次 `agy -p` 峰值 276MB，服务器可用 884MB 而 swap 已
+# 用掉 798MB，只能单飞。
+#
+# 能不能上生产等用户定（要不要在那台机器上装代理）。这份代码保留作参考实现：
+# 「单飞锁 + 超时降级 + 熔断」的逻辑将来接得上。用户批准后把它改回 False，
+# 再在 ai_capabilities 里加一份 antigravity 的能力表即可。
+_RETIRED = True
+
+
 def available() -> bool:
-    """真正可用：开关打开、SDK 能导入、有 key、harness 没被判定卡死。"""
+    """恒为 False（见 `_RETIRED`）。"""
+    if _RETIRED:
+        return False
+    return _available()
+
+
+def _available() -> bool:
+    """停用前的可用性判断：开关打开、SDK 能导入、有 key、harness 没被判卡死。"""
     if not enabled():
         return False
     if _WEDGED:
@@ -514,7 +536,7 @@ def chat(ai_server: Any) -> tuple[str, dict[str, Any], str]:
         system_text=getattr(ai_server, "system_text", "") or "",
         prompt=prompt,
         tools=tools,
-        thinking=str(getattr(ai_server, "thinking_type", "disabled")) == "enabled",
+        thinking=bool(getattr(ai_server, "reasoning", False)),
         budget=budget or None,
     )
     return text, usage, error
@@ -547,6 +569,4 @@ def vision(image_bytes: bytes, mime_type: str, prompt: str,
 
 def provider_label() -> str:
     """metrics 里记谁在干活；不可用时也如实标出来。"""
-    if not enabled():
-        return "deepseek"
-    return "antigravity" if available() else "deepseek"
+    return "antigravity" if available() else "openai-http"

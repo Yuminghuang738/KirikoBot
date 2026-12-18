@@ -689,41 +689,14 @@ def main_logic(robot: RobotServer) -> None:
             logger.info("Group chat with %s (%d tools)", robot.user_name, len(active_tools))
 
         ai = AiServer(system_prompt, user_text, history, active_tools,
-                      model_type=Config.DEEPSEEK_MODEL, thinking_type="enabled")
+                      model_type=Config.AI_MODEL, reasoning=True)
         ai.group_id = robot.group_id or ""   # metrics attribution
-        # antigravity provider 在 Agent 内部跑工具循环，需要 robot / ROUTES；
-        # deepseek 路径不读这些字段，行为不变。测试里的替身没有这个方法。
-        if hasattr(ai, "bind_tools"):
-            ai.bind_tools(robot, ROUTES, SELF_CONTAINED_TOOLS)
         ai.ai_request()
 
         # Log thinking chain
         _log_thinking(robot.user_name, ai.reasoning_content)
 
         tool_calls = ai.ai_message.get("tool_calls") if ai.ai_message else None
-        # antigravity 的 SDK 已经替我们执行完工具；这里只补记账，绝不重复执行。
-        provider_calls = list(getattr(ai, "provider_tool_calls", []) or [])
-        for tc in provider_calls:
-            fn = tc.get("function", {}).get("name", "")
-            if not fn:
-                continue
-            if "affection" not in disabled:
-                try:
-                    affection_service.record_tool_usage(
-                        db, robot.user_id, robot.group_id, robot.user_name,
-                    )
-                except Exception:
-                    logger.debug("main.main_logic 忽略了异常", exc_info=True)
-            if fn != "dsh_agent":
-                try:
-                    db.record_tool_usage(
-                        fn, robot.user_id, robot.group_id,
-                        arguments=tc.get("function", {}).get("arguments", ""),
-                        result=getattr(ai, "handled_summary", "") or "",
-                        reasoning=ai.reasoning_content or "",
-                    )
-                except Exception:
-                    logger.debug("tool chain record failed", exc_info=True)
 
         final_text = ""
         if tool_calls:
@@ -858,7 +831,7 @@ def status():
     except Exception:
         logger.debug("main.status 忽略了异常", exc_info=True)
     uptime_sec = int(time.time() - _start_time)
-    return jsonify({"ok": True, "model": Config.DEEPSEEK_MODEL, "thinking": "enabled",
+    return jsonify({"ok": True, "model": Config.AI_MODEL, "reasoning": "enabled",
                     "tools": len(tools_def.ai_tools()), "groups": len(_seeded_groups),
                     "uptime": uptime_sec,
                     "scheduler": scheduler._running, "stickers": sticker_count})

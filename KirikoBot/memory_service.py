@@ -224,7 +224,7 @@ def _summarize_once(chunk_text: str, previous: str, extra_instruction: str = "")
             "\n\n".join(parts),
             max_tokens=800,
             temperature=0.2,
-            thinking=False,
+            reasoning=False,
             source="summary",
         )
     except Exception:

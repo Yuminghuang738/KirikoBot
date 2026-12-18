@@ -42,26 +42,50 @@ class Config:
         os.getenv("MUSIC_AUDIO_BASE_URL") or "http://kirikobot:5000"
     ).rstrip("/")
 
-    DEEPSEEK_API: Final[str] = os.getenv("DEEPSEEK_API") or "https://api.deepseek.com/chat/completions"
-    DEEPSEEK_TOKEN: Final[str | None] = os.getenv("DEEPSEEK_TOKEN")
-    # ── Model ─────────────────────────────────────────
-    # DeepSeek V4.1 Flash (API model name `deepseek-flash`). V4.1 Flash tops
-    # the retired V4 Pro / V4 Flash / V4 Flash Vision Exp models and is
-    # natively multimodal, so it is the single model used across the bot.
-    # Override with DEEPSEEK_MODEL in .env without touching code.
-    DEEPSEEK_MODEL: Final[str] = os.getenv("DEEPSEEK_MODEL") or "deepseek-flash"
-    # Thinking effort for the requests that DO enable thinking mode
-    # (low / high / max). The API defaults to `high`, whose invisible
-    # reasoning tokens dominate chat latency; `low` keeps tool selection
-    # good enough while roughly halving the time to reply.
-    # Background calls (vision, judge, profiling) pass
-    # thinking: disabled explicitly and are unaffected by this setting.
-    DEEPSEEK_REASONING_EFFORT: Final[str] = os.getenv("DEEPSEEK_REASONING_EFFORT") or "low"
+    # ── AI 服务（OpenAI 兼容协议）─────────────────────
+    # 业务层只认这三个变量，换供应商 = 改 .env，不动代码：
+    #   AI_BASE_URL  完整的 chat/completions 地址（不是 API 根）
+    #   AI_API_KEY   Bearer token
+    #   AI_MODEL     模型名
+    # 旧变量 DEEPSEEK_API / DEEPSEEK_TOKEN / DEEPSEEK_MODEL 继续生效：新变量
+    # 缺省时回落到它们，线上 .env 还是旧的，不能一改就断。
+    AI_BASE_URL: Final[str] = (
+        os.getenv("AI_BASE_URL")
+        or os.getenv("DEEPSEEK_API")
+        or "https://api.deepseek.com/chat/completions"
+    ).strip()
+    AI_API_KEY: Final[str | None] = os.getenv("AI_API_KEY") or os.getenv("DEEPSEEK_TOKEN")
+    # DeepSeek V4.1 Flash（API 模型名 `deepseek-flash`）原生多模态，全项目共用
+    # 同一个模型；换供应商时改 AI_MODEL。
+    AI_MODEL: Final[str] = (
+        os.getenv("AI_MODEL") or os.getenv("DEEPSEEK_MODEL") or "deepseek-flash"
+    ).strip()
+    # 需要思考时下发的 reasoning_effort（OpenAI 官方参数）。DeepSeek 认
+    # low / high / max，默认档是 `high`，看不见的推理 token 会主导延迟，
+    # 所以主对话固定在 `low`：工具选择够用，回复时间大约减半。
+    AI_REASONING_EFFORT: Final[str] = (
+        os.getenv("AI_REASONING_EFFORT") or os.getenv("DEEPSEEK_REASONING_EFFORT") or "low"
+    ).strip()
+    # 不需要思考时（vision / judge / profile / memory）下发的档位。OpenAI 官方
+    # 的「关」是 `none`；个别网关不认这个值，把它设成空字符串就完全不下发该
+    # 字段，回落到供应商默认档 —— 这是换网关时唯一的逃生口。
+    AI_REASONING_EFFORT_OFF: Final[str] = (
+        os.getenv("AI_REASONING_EFFORT_OFF")
+        if os.getenv("AI_REASONING_EFFORT_OFF") is not None
+        else "none"
+    ).strip()
 
-    # ── AI provider ───────────────────────────────────
-    # 调用层可切两个后端：deepseek（默认，OpenAI 兼容 HTTP）和 antigravity
-    # （Google Antigravity SDK，本地 localharness 子进程）。默认不切，便于灰度
-    # 和一根开关回滚：AI_PROVIDER=deepseek 即可。
+    # ── 已弃用的旧变量名（兼容用，勿在新代码里引用）────────
+    # 值就是上面那三个 AI_* 的同名值；业务层已全部改用 AI_*。
+    DEEPSEEK_API: Final[str] = AI_BASE_URL
+    DEEPSEEK_TOKEN: Final[str | None] = AI_API_KEY
+    DEEPSEEK_MODEL: Final[str] = AI_MODEL
+    DEEPSEEK_REASONING_EFFORT: Final[str] = AI_REASONING_EFFORT
+
+    # ── Antigravity SDK provider（已停用，仅保留参考实现）────
+    # ai_server 不再 import 它：agy 在阿里云成都连不上 Google、登录态在 D-Bus
+    # keyring 里，能不能上生产待定。antigravity_provider.py 作为「单飞锁 +
+    # 超时降级 + 熔断」的参考实现留着，它的 available() 现在恒为 False。
     AI_PROVIDER: Final[str] = (os.getenv("AI_PROVIDER") or "deepseek").strip().lower()
     # Antigravity SDK **只认** AI Studio 的 Gemini API key（api_key /
     # GEMINI_API_KEY / Vertex ADC）。实测不读 Antigravity IDE 的登录态，
@@ -148,13 +172,12 @@ class Config:
     )
 
     # ── Vision (optional, for image description) ──────
-    # Uses DeepSeek's official vision model via the same API endpoint and
-    # token as the chat model (DEEPSEEK_API / DEEPSEEK_TOKEN).
-    # V4.1 Flash is natively multimodal, so it defaults to DEEPSEEK_MODEL.
+    # 走同一套 OpenAI 兼容端点与密钥（AI_BASE_URL / AI_API_KEY）。
+    # V4.1 Flash 原生多模态，默认沿用 AI_MODEL。
     # Set VISION_ENABLED=0 to disable; image understanding then falls back
     # to context-based responses.
     VISION_ENABLED: Final[bool] = os.getenv("VISION_ENABLED", "1") == "1"
-    VISION_MODEL: Final[str] = os.getenv("VISION_MODEL") or DEEPSEEK_MODEL
+    VISION_MODEL: Final[str] = os.getenv("VISION_MODEL") or AI_MODEL
 
     # ── Ambient group context (OFF by default) ────────
     # Reading the room is meant to be a *decision*: the model calls
@@ -221,13 +244,16 @@ class Config:
             "ROBOT_QQ": cls.ROBOT_QQ,
             "ONEBOT_API": cls.ONEBOT_API,
             "ONEBOT_TOKEN": cls.ONEBOT_TOKEN,
-            "DEEPSEEK_TOKEN": cls.DEEPSEEK_TOKEN,
+            "AI_API_KEY": cls.AI_API_KEY,
         }
         missing = [k for k, v in required.items() if not v]
         if missing:
+            hint = ""
+            if "AI_API_KEY" in missing:
+                hint = " (AI_API_KEY 也可以用旧变量名 DEEPSEEK_TOKEN)"
             raise ValueError(
                 f"Missing required environment variables: {', '.join(missing)}. "
-                "Please check your .env file."
+                f"Please check your .env file.{hint}"
             )
 
 

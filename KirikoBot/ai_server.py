@@ -10,11 +10,29 @@ import markdown
 import requests
 from requests.adapters import HTTPAdapter, Retry
 
+import ai_capabilities
 import ai_metrics
-import antigravity_provider
 from config import Config
 
 logger = logging.getLogger(__name__)
+
+
+def _reasoning_payload(reasoning: bool, effort: str | None = None) -> dict[str, Any]:
+    """把「这一轮要不要思考」翻成 OpenAI 官方的 `reasoning_effort` 字段。
+
+    - 供应商不支持该参数 → 什么都不下发；
+    - 关思考时固定用 `AI_REASONING_EFFORT_OFF`，调用方传进来的档位只管开思
+      考那一侧；
+    - `AI_REASONING_EFFORT_OFF` 被显式设成空字符串 → 也不下发（换网关时的
+      逃生口：个别网关只认自己的默认档，发 `none` 会 400）。
+    """
+    if not ai_capabilities.supports_reasoning_effort():
+        return {}
+    if reasoning:
+        value = effort or Config.AI_REASONING_EFFORT
+    else:
+        value = Config.AI_REASONING_EFFORT_OFF
+    return {"reasoning_effort": value} if value else {}
 
 
 def quick_chat(
@@ -23,36 +41,21 @@ def quick_chat(
     *,
     max_tokens: int = 500,
     temperature: float = 0.0,
-    thinking: bool = False,
+    reasoning: bool = False,
     timeout: int | None = None,
     model: str | None = None,
     source: str = "quick",
 ) -> str | None:
-    """Single-turn DeepSeek call for background jobs.
+    """Single-turn OpenAI-compatible call for background jobs.
 
     The judge and profile services each used to hand-roll their
-    own request. That is exactly how the `thinking` parameter ended up missing
+    own request. That is exactly how the reasoning switch ended up missing
     in three of them (silently defaulting to the expensive `high` effort), and
     every new global setting had to be added in four places. They all route
     through here now; tools/history are not involved.
 
     Returns the assistant text, or None when the call fails.
     """
-    if antigravity_provider.available():
-        started = time.perf_counter()
-        text, usage, error = antigravity_provider.quick_chat(
-            system_text, user_text, thinking=thinking, timeout=timeout,
-            max_output_tokens=max_tokens,
-        )
-        ai_metrics.record(
-            source=source, kind="quick",
-            model=Config.ANTIGRAVITY_MODEL, provider="antigravity",
-            latency_ms=(time.perf_counter() - started) * 1000,
-            usage=usage, success=not error, error=error,
-        )
-        # 超限 / 失败一律 None：业务本来就是「拿不到就走默认值」。
-        return text if not error else None
-
     messages: list[dict[str, Any]] = []
     if system_text:
         messages.append({"role": "system", "content": system_text})
@@ -60,22 +63,20 @@ def quick_chat(
 
     payload: dict[str, Any] = {
         "messages": messages,
-        "model": model or Config.DEEPSEEK_MODEL,
-        "thinking": {"type": "enabled" if thinking else "disabled"},
+        "model": model or Config.AI_MODEL,
         "max_tokens": max_tokens,
         "temperature": temperature,
         "stream": False,
+        **_reasoning_payload(reasoning),
     }
-    if thinking:
-        payload["reasoning_effort"] = Config.DEEPSEEK_REASONING_EFFORT
 
     started = time.perf_counter()
     try:
         resp = requests.post(
-            Config.DEEPSEEK_API,
+            Config.AI_BASE_URL,
             headers={
                 "Content-Type": "application/json",
-                "Authorization": f"Bearer {Config.DEEPSEEK_TOKEN}",
+                "Authorization": f"Bearer {Config.AI_API_KEY}",
             },
             json=payload,
             timeout=timeout or Config.REQUEST_TIMEOUT,
@@ -109,9 +110,9 @@ class AiServer:
         user_text: str,
         history_list: list[dict[str, Any]] | None = None,
         tools: list[dict[str, Any]] | None = None,
-        model_type: str = Config.DEEPSEEK_MODEL,
-        thinking_type: str = "disabled",
-        reasoning_effort: str = Config.DEEPSEEK_REASONING_EFFORT,
+        model_type: str = Config.AI_MODEL,
+        reasoning: bool = False,
+        reasoning_effort: str = Config.AI_REASONING_EFFORT,
     ) -> None:
         if history_list is None:
             history_list = []
@@ -121,7 +122,7 @@ class AiServer:
         self.system_text = system_text
         self.user_text = user_text
         self.model_type = model_type
-        self.thinking_type = thinking_type
+        self.reasoning = reasoning
         self.reasoning_effort = reasoning_effort
         self.history_list = history_list
         self.tools = tools
@@ -139,20 +140,13 @@ class AiServer:
         self.source: str = "chat"
         self.group_id: str = ""
 
-        # antigravity provider 用：工具回调需要 robot，工具执行完的调用记录
-        # 也要交回 main 记账（provider 内部跑完了 SDK 的工具循环）。
-        self.robot: Any = None
-        self.tool_routes: dict[str, Any] = {}
-        self.self_contained_tools: set[str] = set()
-        self.provider_tool_calls: list[dict[str, Any]] = []
-        self.provider_self_contained: bool = False
         self.last_usage: dict[str, Any] = {}
 
     def _record(self, kind: str, started: float, data: dict[str, Any] | None = None,
                 success: bool = True, error: str = "") -> None:
         ai_metrics.record(
             source=self.source, kind=kind, model=self.model_type,
-            group_id=self.group_id, provider=antigravity_provider.provider_label(),
+            group_id=self.group_id, provider=ai_capabilities.current().name,
             latency_ms=(time.perf_counter() - started) * 1000,
             usage=data, success=success, error=error,
         )
@@ -171,29 +165,12 @@ class AiServer:
         session.mount("http://", adapter)
         return session
 
-    def bind_tools(self, robot: Any, routes: dict[str, Any],
-                   self_contained: set[str] | None = None) -> None:
-        """把工具回调交给 antigravity provider（deepseek 路径不读这些字段）。
-
-        SDK 的 Agent 自己在内部跑工具循环，所以它需要 robot 和 ROUTES；
-        签名不变是因为这些是可选属性，老调用方不设置也照旧工作。
-        """
-        self.robot = robot
-        self.tool_routes = dict(routes or {})
-        self.self_contained_tools = set(self_contained or set())
-
     def ai_request(self) -> None:
         # Reset to prevent stale tool_calls from leaking into history on error
         self.ai_message = {}
         self.ai_text = ""
         self.airesponse_tool_calls = []
         self.airesponse_tool_id = ""
-        self.provider_tool_calls = []
-        self.provider_self_contained = False
-
-        if antigravity_provider.available():
-            self._antigravity_request()
-            return
 
         request_dict: dict[str, Any] = {
             "messages": [
@@ -202,7 +179,6 @@ class AiServer:
                 {"content": self.user_text, "role": "user"},
             ],
             "model": self.model_type,
-            "thinking": {"type": self.thinking_type},
             "tools": self.tools,
             "tool_choice": "auto",
             "response_format": {"type": "text"},
@@ -216,24 +192,22 @@ class AiServer:
             "stream_options": None,
             "logprobs": False,
             "top_logprobs": None,
+            **_reasoning_payload(self.reasoning, self.reasoning_effort),
         }
-        if self.thinking_type == "enabled":
-            # Only meaningful with thinking on; the API rejects/defaults otherwise.
-            request_dict["reasoning_effort"] = self.reasoning_effort
 
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "Authorization": f"Bearer {Config.DEEPSEEK_TOKEN}",
+            "Authorization": f"Bearer {Config.AI_API_KEY}",
         }
 
         session = self._create_session()
         started = time.perf_counter()
 
         try:
-            logger.debug("DeepSeek request: %s", json.dumps(request_dict, ensure_ascii=False))
+            logger.debug("AI request: %s", json.dumps(request_dict, ensure_ascii=False))
             response = session.post(
-                Config.DEEPSEEK_API,
+                Config.AI_BASE_URL,
                 headers=headers,
                 data=json.dumps(request_dict),
                 timeout=Config.REQUEST_TIMEOUT,
@@ -304,53 +278,21 @@ class AiServer:
             logger.exception("Failed to process markdown content")
             self.ai_text = raw_content
 
-    def _antigravity_request(self) -> None:
-        """主对话走 SDK：Agent 内部完成工具循环，这里只收最终文本。"""
-        started = time.perf_counter()
-        try:
-            text, usage, error = antigravity_provider.chat(self)
-        except Exception as exc:   # provider 自身的最后一道闸
-            logger.exception("antigravity provider 抛出未处理异常")
-            text, usage, error = "", {}, f"{type(exc).__name__}: {exc}"
-        self.last_usage = usage or {}
-        if error:
-            self._record("chat", started, data=usage or None,
-                         success=False, error=error)
-            self.ai_text = self._antigravity_error_text(error)
-            return
-        self._record("chat", started, data=usage or None, success=True)
-        if self.provider_self_contained:
-            # 自回工具（塔罗/点歌/表情包…）已经自己发过消息，再发一遍就重复
-            self.ai_text = ""
-            return
-        self.ai_text = self._format_for_qq(text) if text else ""
-
-    @staticmethod
-    def _antigravity_error_text(error: str) -> str:
-        low = (error or "").lower()
-        if "timeout" in low:
-            return "抱歉，AI思考时间有点长，请稍后再试~"
-        if "正忙" in error:
-            return "抱歉，这边正忙着呢，等一下再说~"
-        if "额度" in error or "quota" in low:
-            return "抱歉，AI用量暂时到上限了，等一会儿再试~"
-        if "key" in low:
-            return "抱歉，AI服务配置有问题，请联系管理员~"
-        return "抱歉，AI服务暂时不可用，请稍后再试~"
-
     def add_tool_result(self, tool_call_id: str, result: str) -> None:
         self.tool_results.append({"tool_call_id": tool_call_id, "content": result})
 
     def follow_up_request(self, original_tool_calls: list[dict[str, Any]]) -> None:
         """Send a follow-up request with tool call results injected into messages.
         This enables multi-turn conversation where the AI incorporates tool results."""
-        if antigravity_provider.available():
-            # SDK 的 Agent 自己循环到最终答复，不需要第二条 follow-up。
-            return
-        # Capture original message fields before resetting. reasoning_content MUST be
-        # passed back to the API when thinking mode is enabled, or DeepSeek returns 400.
+        # Capture original message fields before resetting. A provider that
+        # declares reasoning passthrough requires `reasoning_content` back on the
+        # assistant turn, or it 400s; strict providers reject the unknown field,
+        # so this is gated on the capability rather than always sent.
         original_content = self.ai_message.get("content", "")
-        original_reasoning = self.ai_message.get("reasoning_content", "")
+        original_reasoning = (
+            self.ai_message.get("reasoning_content", "")
+            if ai_capabilities.supports_reasoning_passthrough() else ""
+        )
         self.ai_message = {}
         self.ai_text = ""
 
@@ -372,21 +314,19 @@ class AiServer:
         request_dict: dict[str, Any] = {
             "messages": follow_up_messages,
             "model": self.model_type,
-            "thinking": {"type": self.thinking_type},
             "max_tokens": 6000,
             "frequency_penalty": 0,
             "presence_penalty": 0,
             "temperature": 0,
             "top_p": 0.9,
             "stream": False,
+            **_reasoning_payload(self.reasoning, self.reasoning_effort),
         }
-        if self.thinking_type == "enabled":
-            request_dict["reasoning_effort"] = self.reasoning_effort
 
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "Authorization": f"Bearer {Config.DEEPSEEK_TOKEN}",
+            "Authorization": f"Bearer {Config.AI_API_KEY}",
         }
 
         session = self._create_session()
@@ -395,7 +335,7 @@ class AiServer:
         try:
             logger.debug("Follow-up request: %s", json.dumps(request_dict, ensure_ascii=False))
             response = session.post(
-                Config.DEEPSEEK_API,
+                Config.AI_BASE_URL,
                 headers=headers,
                 data=json.dumps(request_dict),
                 timeout=Config.REQUEST_TIMEOUT,
@@ -425,10 +365,10 @@ class AiServer:
 
     @staticmethod
     def vision_analyze(image_url_or_path: str, prompt: str = "", response_format: str = "text", max_tokens: int = 300, temperature: float = 0, source: str = "vision") -> str | None:
-        """Analyze an image via DeepSeek's vision model.
+        """Analyze an image with the configured model's vision input.
 
-        Uses the same endpoint and token as the chat model
-        (Config.DEEPSEEK_API + Config.DEEPSEEK_TOKEN) with Config.VISION_MODEL.
+        Uses the same endpoint and key as the chat model
+        (Config.AI_BASE_URL + Config.AI_API_KEY) with Config.VISION_MODEL.
         Supports HTTP URLs and local file paths (via base64 data URI).
         Downloads remote URLs locally to avoid CDN access issues.
         Returns the API response content string, or None if vision is unavailable.
@@ -467,17 +407,6 @@ class AiServer:
         if response_format == "json":
             system_prompt += " 输出必须是纯JSON格式，不要markdown代码块。"
 
-        if antigravity_provider.available():
-            result = AiServer._antigravity_vision(
-                image_url_or_path, system_prompt, source=source,
-            )
-            if local_path:
-                try:
-                    _os.unlink(local_path)
-                except Exception:
-                    logger.debug("ai_server.vision_analyze 忽略了异常", exc_info=True)
-            return result
-
         # Build image content
         if image_url_or_path.startswith(("http://", "https://", "data:")):
             image_content = {"type": "image_url", "image_url": {"url": image_url_or_path}}
@@ -512,18 +441,18 @@ class AiServer:
             "max_tokens": max_tokens,
             "temperature": temperature,
             # Image understanding / sticker tagging needs no chain-of-thought;
-            # leaving it on would silently run at the default `high` effort.
-            "thinking": {"type": "disabled"},
+            # leaving it on would silently run at the provider's default effort.
+            **_reasoning_payload(False),
         }
 
         session = AiServer._create_session()
         started = time.perf_counter()
         try:
             resp = session.post(
-                Config.DEEPSEEK_API,
+                Config.AI_BASE_URL,
                 headers={
                     "Content-Type": "application/json",
-                    "Authorization": f"Bearer {Config.DEEPSEEK_TOKEN}",
+                    "Authorization": f"Bearer {Config.AI_API_KEY}",
                 },
                 json=payload,
                 timeout=45,
@@ -558,43 +487,6 @@ class AiServer:
                     logger.debug("ai_server.vision_analyze 忽略了异常", exc_info=True)
 
         return result
-
-    @staticmethod
-    def _antigravity_vision(path_or_url: str, prompt: str, *,
-                             source: str) -> str | None:
-        """Vision 走 SDK：先读成 bytes，再用 Image(data=, mime_type=)。"""
-        import os as _os
-
-        started = time.perf_counter()
-        try:
-            with open(path_or_url, "rb") as f:
-                data = f.read()
-        except Exception:
-            logger.exception("Vision: 无法读取图片 %r", path_or_url)
-            return None
-        ext = _os.path.splitext(path_or_url)[1].lower().lstrip(".")
-        mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
-                "gif": "image/gif", "webp": "image/webp"}.get(ext, "image/png")
-        if mime == "image/gif":
-            # SDK 的 Image 只收 bmp/jpeg/png/webp；GIF 转首帧 PNG 再送。
-            try:
-                import io as _io
-
-                from PIL import Image as _PILImage
-                with _PILImage.open(_io.BytesIO(data)) as frame:
-                    buf = _io.BytesIO()
-                    frame.convert("RGB").save(buf, format="PNG")
-                    data, mime = buf.getvalue(), "image/png"
-            except Exception:
-                logger.exception("Vision: GIF 转 PNG 失败")
-                return None
-        text, usage, error = antigravity_provider.vision(data, mime, prompt)
-        ai_metrics.record(
-            source=source, kind="vision", model=Config.ANTIGRAVITY_MODEL,
-            provider="antigravity", latency_ms=(time.perf_counter() - started) * 1000,
-            usage=usage, success=not error, error=error,
-        )
-        return text if not error else None
 
     @staticmethod
     def vision_analyze_with_category(image_url_or_path: str) -> dict | None:

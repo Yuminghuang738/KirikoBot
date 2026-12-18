@@ -34,9 +34,9 @@ class FakeResp:
 @pytest.fixture
 def ws(monkeypatch):
     """一个带着 token、不会真发请求的 WebSearch。"""
-    monkeypatch.setattr(web_search.Config, "DEEPSEEK_TOKEN", "test-key", raising=False)
+    monkeypatch.setattr(web_search.Config, "AI_API_KEY", "test-key", raising=False)
     monkeypatch.setattr(
-        web_search.Config, "DEEPSEEK_API",
+        web_search.Config, "AI_BASE_URL",
         "https://api.deepseek.com/chat/completions", raising=False,
     )
     return WebSearch()
@@ -57,9 +57,9 @@ def _patch_post(monkeypatch, resp):
 
 class TestEndpoint:
     def test_base_url_strips_the_chat_path(self, monkeypatch):
-        """ .env 里 DEEPSEEK_API 是完整的 chat/completions 地址，要剥成根。 """
+        """ .env 里 AI_BASE_URL 是完整的 chat/completions 地址，要剥成根。 """
         monkeypatch.setattr(
-            web_search.Config, "DEEPSEEK_API",
+            web_search.Config, "AI_BASE_URL",
             "https://api.deepseek.com/chat/completions", raising=False,
         )
         assert WebSearch._base_url() == "https://api.deepseek.com"
@@ -67,14 +67,14 @@ class TestEndpoint:
 
     def test_a_custom_gateway_is_respected(self, monkeypatch):
         monkeypatch.setattr(
-            web_search.Config, "DEEPSEEK_API",
+            web_search.Config, "AI_BASE_URL",
             "https://my-gateway.example/v1/chat/completions", raising=False,
         )
         assert WebSearch.search_url() == "https://my-gateway.example/v1/tools/search"
 
     def test_it_tolerates_a_trailing_slash(self, monkeypatch):
         monkeypatch.setattr(
-            web_search.Config, "DEEPSEEK_API", "https://api.deepseek.com/", raising=False,
+            web_search.Config, "AI_BASE_URL", "https://api.deepseek.com/", raising=False,
         )
         assert WebSearch.search_url() == "https://api.deepseek.com/v1/tools/search"
 
@@ -96,7 +96,7 @@ class TestRequest:
         assert calls[0]["url"].endswith("/v1/tools/search")
 
     def test_a_missing_token_never_hits_the_network(self, ws, monkeypatch):
-        monkeypatch.setattr(web_search.Config, "DEEPSEEK_TOKEN", "", raising=False)
+        monkeypatch.setattr(web_search.Config, "AI_API_KEY", "", raising=False)
         calls = _patch_post(monkeypatch, FakeResp(payload={"results": []}))
         assert ws._search("x") == []
         assert calls == [], "没配 key 就不该发请求"
@@ -259,7 +259,7 @@ class TestSynthesisSpeed:
         class FakeAI:
             ai_message = {"tool_calls": [{"id": "c", "function": {"name": "web_search",
                                                                   "arguments": '{"query": "x"}'}}]}
-            thinking_type = "enabled"
+            reasoning = True
             tool_result_text = ""
             user_text = ""
             ai_text = "回答"
@@ -268,7 +268,7 @@ class TestSynthesisSpeed:
             airesponse_tool_id = ""
 
             def ai_request(self):
-                self.seen_thinking = self.thinking_type
+                self.seen_thinking = self.reasoning
 
         class Robot:
             msg = "问题"
@@ -279,7 +279,7 @@ class TestSynthesisSpeed:
 
         ai = FakeAI()
         WebSearchTool(FakeSearch(), None).web_search_call(Robot(), ai)
-        assert ai.seen_thinking == "disabled"
+        assert ai.seen_thinking is False
 
     def test_the_tool_description_states_the_year_rule(self):
         import ai_tools_list

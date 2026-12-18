@@ -75,7 +75,7 @@ def test_trigger_compresses_oldest_24(db, chat_calls):
     _, kwargs = chat_calls[0]
     assert kwargs["max_tokens"] == 800
     assert kwargs["temperature"] == 0.2
-    assert kwargs["thinking"] is False
+    assert kwargs["reasoning"] is False
     assert kwargs["source"] == "summary"
 
 

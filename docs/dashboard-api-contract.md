@@ -141,7 +141,7 @@
     {
       "id": "status", "method": "GET", "path": "/status", "panel": true,
       "consumer": "app.js:updateStatus/overviewHTML", "probe": true,
-      "required": {"ok": "bool", "model": "str", "thinking": "str", "tools": "int", "groups": "int", "uptime": "int", "scheduler": "bool", "stickers": "int"}
+      "required": {"ok": "bool", "model": "str", "reasoning": "str", "tools": "int", "groups": "int", "uptime": "int", "scheduler": "bool", "stickers": "int"}
     },
     {
       "id": "stream", "method": "GET", "path": "/stream", "panel": true,

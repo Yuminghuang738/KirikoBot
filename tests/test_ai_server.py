@@ -86,13 +86,14 @@ def test_quick_chat_success(monkeypatch, records):
 
     assert quick_chat("系统", "问题", max_tokens=123, temperature=0.2) == "你好"
     assert captured["json"]["max_tokens"] == 123
-    assert captured["json"]["thinking"] == {"type": "disabled"}
-    assert "reasoning_effort" not in captured["json"]
+    # 关思考：不下发 thinking，改为 OpenAI 的 reasoning_effort 最低档
+    assert "thinking" not in captured["json"]
+    assert captured["json"]["reasoning_effort"] == Config.AI_REASONING_EFFORT_OFF
     assert records and records[0]["success"] is True
     assert records[0]["kind"] == "quick"
 
 
-def test_quick_chat_thinking_adds_reasoning_effort(monkeypatch, records):
+def test_quick_chat_reasoning_adds_reasoning_effort(monkeypatch, records):
     captured = {}
 
     def fake_post(url, headers=None, json=None, timeout=None):
@@ -100,10 +101,10 @@ def test_quick_chat_thinking_adds_reasoning_effort(monkeypatch, records):
         return FakeResponse({"choices": [{"message": {"content": "ok"}}]})
 
     monkeypatch.setattr(ai_server.requests, "post", fake_post)
-    quick_chat("s", "u", thinking=True, source="judge")
+    quick_chat("s", "u", reasoning=True, source="judge")
 
-    assert captured["json"]["thinking"] == {"type": "enabled"}
-    assert captured["json"]["reasoning_effort"] == Config.DEEPSEEK_REASONING_EFFORT
+    assert "thinking" not in captured["json"]
+    assert captured["json"]["reasoning_effort"] == Config.AI_REASONING_EFFORT
     assert records[0]["source"] == "judge"
 
 
@@ -176,22 +177,33 @@ def test_ai_request_success_parses_message(use_session, records):
     assert server.reasoning_content == "想一想"
     assert "**" not in server.ai_text and "加粗" in server.ai_text
     body = json.loads(session.calls[0][1]["data"])
-    assert body["model"] == Config.DEEPSEEK_MODEL
+    assert body["model"] == Config.AI_MODEL
     assert body["tools"] == [{"t": 1}]
-    assert body["thinking"] == {"type": "disabled"}
+    assert "thinking" not in body
+    assert body["reasoning_effort"] == Config.AI_REASONING_EFFORT_OFF
     assert body["messages"][0]["role"] == "system"
     assert body["messages"][-1] == {"content": "问题", "role": "user"}
     assert records[0]["kind"] == "chat" and records[0]["success"] is True
 
 
-def test_ai_request_thinking_enabled_sends_effort(use_session, records):
+def test_ai_request_reasoning_sends_effort(use_session, records):
     session = use_session(FakeSession(_message_response("ok")))
-    server = AiServer("s", "u", thinking_type="enabled", reasoning_effort="high")
+    server = AiServer("s", "u", reasoning=True, reasoning_effort="high")
     server.ai_request()
 
     body = json.loads(session.calls[0][1]["data"])
-    assert body["thinking"] == {"type": "enabled"}
+    assert "thinking" not in body
     assert body["reasoning_effort"] == "high"
+
+
+def test_reasoning_off_can_be_silenced_for_strict_gateways(monkeypatch, use_session, records):
+    """AI_REASONING_EFFORT_OFF="" → 连这个字段都不下发（换网关时的逃生口）。"""
+    monkeypatch.setattr(Config, "AI_REASONING_EFFORT_OFF", "")
+    session = use_session(FakeSession(_message_response("ok")))
+    AiServer("s", "u").ai_request()
+
+    body = json.loads(session.calls[0][1]["data"])
+    assert "reasoning_effort" not in body
 
 
 def test_ai_request_timeout_sets_apology(use_session, records):
