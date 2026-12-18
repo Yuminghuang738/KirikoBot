@@ -38,6 +38,10 @@ MIN_NODES="${MIN_NODES:-3}"
 # 发布端口，因此借 kirikobot 容器（它在 compose 网络里）执行 curl。
 FETCH_CONTAINER="${FETCH_CONTAINER:-kirikobot}"
 FETCH_PROXY="${FETCH_PROXY:-http://proxy:7890}"
+# subconverter 容器要加入 compose 网络，才能按容器名访问 FETCH_CONTAINER
+NETWORK="${NETWORK:-kirikobot2_app_network}"
+SERVE_PORT="${SERVE_PORT:-18123}"
+# 宿主端口由 docker 随机分配（见下），不需要预设
 DIRECT_FETCH=0
 DRY_RUN=0
 RESTART=1
@@ -73,13 +77,19 @@ command -v docker >/dev/null || die "需要 docker"
 LOCK="$PROXY_DIR/.refresh.lock"
 exec 9>"$LOCK"
 if ! flock -n 9; then
-    die "已有 refresh 在跑（锁 $LOCK），本次退出"
+    err "已有 refresh 在跑（锁 $LOCK）"
+    err "如果是上次被中断留下的：确认没有 refresh 进程后，mv 掉这个锁文件再重跑"
+    err "（锁是 flock，进程死了内核会自动释放；锁文件本身残留不代表仍在跑）"
+    die "本次退出"
 fi
 
 WORK="$(mktemp -d)"
 SUBCONV_CID=""
 cleanup() {
     [[ -n "$SUBCONV_CID" ]] && docker rm -f "$SUBCONV_CID" >/dev/null 2>&1 || true
+    docker exec "$FETCH_CONTAINER" sh -c \
+        'kill "$(cat /tmp/__kiriko_http.pid)" 2>/dev/null; rm -f /tmp/__kiriko_http.pid /tmp/__kiriko_sub.raw' \
+        >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -112,25 +122,58 @@ if grep -q '^proxies:' "$WORK/sub.raw"; then
     cp "$WORK/sub.raw" "$WORK/converted.yaml"
 else
     log "交给 subconverter 转 clash"
-    SUBCONV_CID="$(docker run -d --rm -p 127.0.0.1:25500:25500 "$SUBCONV_IMAGE")" \
+    # subconverter 自己出网会被订阅域名挡（直连 403），所以不把外链交给它：
+    # 先把订阅内容落到 FETCH_CONTAINER，用容器里的 python 起个临时 http 服务，
+    # subconverter 只在 compose 内网去取。两边都不需要访问外网。
+    docker exec -i "$FETCH_CONTAINER" sh -c 'cat > /tmp/__kiriko_sub.raw' < "$WORK/sub.raw" \
+        || die "把订阅内容写进 $FETCH_CONTAINER 失败"
+    # 端口可能被上一次残留的 http.server 占着：从 $SERVE_PORT 起逐个试，
+    # 每试一个就自检一次「容器内能不能把这个文件读出来」，读得出才算起好了。
+    SERVED=""
+    for p in $(seq "$SERVE_PORT" $((SERVE_PORT + 9))); do
+        docker exec -i "$FETCH_CONTAINER" sh -c \
+            "nohup python3 -m http.server $p --directory /tmp >/dev/null 2>&1 & echo \$! > /tmp/__kiriko_http.pid"
+        sleep 1
+        if docker exec "$FETCH_CONTAINER" python3 -c '
+import sys, urllib.request
+urllib.request.urlopen(sys.argv[1], timeout=5).read()
+' "http://127.0.0.1:$p/__kiriko_sub.raw" >/dev/null 2>&1; then
+            SERVED="http://$FETCH_CONTAINER:$p/__kiriko_sub.raw"
+            SERVE_PORT="$p"
+            break
+        fi
+        docker exec "$FETCH_CONTAINER" sh -c \
+            'kill "$(cat /tmp/__kiriko_http.pid)" 2>/dev/null; rm -f /tmp/__kiriko_http.pid' || true
+    done
+    [[ -n "$SERVED" ]] || die "在 $FETCH_CONTAINER 里起临时 http 服务失败（试了 $SERVE_PORT..$((SERVE_PORT + 9)) 都不通）"
+
+    # 宿主端口交给 docker 随机分配：固定 25500 一旦有残留容器占着，
+    # 新容器起不来、请求却打到旧容器上（表现为莫名其妙的 400）
+    SUBCONV_CID="$(docker run -d --rm --network "$NETWORK" -p "127.0.0.1::25500" "$SUBCONV_IMAGE")" \
         || die "启动 subconverter 失败（镜像 $SUBCONV_IMAGE 拉不到？）"
-    READY=0
-    for _ in $(seq 1 30); do
-        if curl -fsS -o /dev/null "http://127.0.0.1:25500/version" 2>/dev/null; then READY=1; break; fi
+    SUBCONV_PORT=""
+    for _ in $(seq 1 20); do
+        SUBCONV_PORT="$(docker port "$SUBCONV_CID" 25500/tcp 2>/dev/null | head -1 | sed 's/.*://')"
+        [[ -n "$SUBCONV_PORT" ]] && break
         sleep 1
     done
-    (( READY )) || die "subconverter 30 秒内没起来"
+    [[ -n "$SUBCONV_PORT" ]] || die "拿不到 subconverter 的宿主端口"
+    READY=0
+    for _ in $(seq 1 30); do
+        if curl -fsS -o /dev/null "http://127.0.0.1:$SUBCONV_PORT/version" 2>/dev/null; then READY=1; break; fi
+        sleep 1
+    done
+    (( READY )) || die "subconverter 30 秒内没起来（宿主端口 $SUBCONV_PORT）"
 
-    # 订阅链接既不能进 argv（宿主机 ps 能看见），也不能进 shell 历史：
-    # urlencode 从 stdin 读，请求参数用 curl 的 `-K -` 从 stdin 读配置。
-    ENC="$(printf '%s' "$URL" | python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.stdin.read().strip(),safe=""))')" \
+    ENC="$(printf '%s' "$SERVED" | python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.stdin.read().strip(),safe=""))')" \
         || die "urlencode 失败（需要 python3）"
-    printf 'url = "http://127.0.0.1:25500/sub?target=clash&url=%s&emoji=false&udp=true&tfo=false&new_name=true"\n' "$ENC" \
+    printf 'url = "http://127.0.0.1:%s/sub?target=clash&url=%s&emoji=false&udp=true&tfo=false&new_name=true"\n' \
+        "$SUBCONV_PORT" "$ENC" \
         | curl -fsSL --max-time 120 -K - -o "$WORK/converted.yaml" \
         || die "subconverter 转换失败（400 且 body 为 No nodes were found 表示当前订阅格式这个版本解析不了）"
 fi
 
-# 抽出 proxies: 段（顶层键，到下一个小写字母开头的顶层键为止）
+# 抽 proxies: 段（顶层键，到下一个小写字母开头的顶层键为止）
 if ! awk '
     /^proxies:[[:space:]]*$/ { f = 1; print; next }
     f && /^[A-Za-z_]/        { f = 0 }
