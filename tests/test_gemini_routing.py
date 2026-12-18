@@ -330,3 +330,71 @@ def test_startup_line_names_the_split(monkeypatch, gemini_on):
     line = ai_capabilities.startup_line()
     assert "gemini" in line and Config.GEMINI_MODEL in line
     assert Config.AI_MODEL in line
+
+
+# ── 模型归属：记的必须是**实际答话**的那一家 ─────────────────────
+
+def test_gemini_success_records_gemini_as_the_answerer(
+        monkeypatch, metrics, gemini_on):
+    """Gemini 答的那轮，归属必须是 Gemini + Gemini 的模型名。
+
+    回归的是线上会看到的样子：归属只读 `model_type`（网关模型）时，面板给一条
+    Gemini 的回复打上 DS-4.1，直接违反「记录须是实际成功的模型」。
+    """
+    recorder = Recorder(lambda url, kw: FakeResponse(chat_message("在的呀")))
+    monkeypatch.setattr(ai_proxy, "post", recorder)
+    monkeypatch.setattr(AiServer, "_create_session",
+                        staticmethod(lambda: pytest.fail("不该走后台")))
+
+    server = _server()
+    server.ai_request()
+
+    assert (server.answered_provider, server.answered_model) == (
+        "gemini", Config.GEMINI_MODEL)
+    # 记账侧回落到 `model_type` 时也不能拿到网关模型名
+    assert server.model_type == Config.GEMINI_MODEL
+    assert server.answered_fallback == ""
+
+
+@pytest.mark.parametrize("kind,error", [
+    ("429", "http_429"),
+    ("503", "http_503"),
+    ("timeout", "timeout"),
+    ("empty", "empty_content"),
+])
+def test_fallback_records_the_gateway_and_why(
+        monkeypatch, metrics, gemini_on, kind, error):
+    """回落的那轮：归属是**后台**，模型是网关模型，并且记下为什么回落。
+
+    不这么记的话，「Gemini 429 → 网关答话」会被记成 provider=gemini，
+    用户的「回落时记网关模型」正好记反。
+    """
+    recorder = Recorder(_gemini_failure(kind))
+    monkeypatch.setattr(ai_proxy, "post", recorder)
+    gateway = GatewaySession(FakeResponse(chat_message("后台答的")))
+    monkeypatch.setattr(AiServer, "_create_session", staticmethod(lambda: gateway))
+
+    server = _server()
+    server.ai_request()
+
+    background = ai_capabilities.background_caps()
+    assert server.answered_provider == background.name
+    assert server.answered_model == Config.AI_MODEL
+    assert server.answered_fallback == f"gemini:{error}"
+
+
+def test_tool_turn_background_wording_records_the_background(
+        monkeypatch, metrics, gemini_on):
+    """工具轮由后台补措辞时，归属跟着后台走；Gemini 那条名字不能留着。"""
+    recorder = Recorder(lambda url, kw: FakeResponse(chat_message("", TOOL_CALLS)))
+    monkeypatch.setattr(ai_proxy, "post", recorder)
+    gateway = GatewaySession(FakeResponse(chat_message("成都今天晴，26 度")))
+    monkeypatch.setattr(AiServer, "_create_session", staticmethod(lambda: gateway))
+
+    server = _server()
+    server.ai_request()
+    server.add_tool_result("call_1", "晴，26℃")
+    server.follow_up_request(TOOL_CALLS)
+
+    assert server.answered_provider == ai_capabilities.background_caps().name
+    assert server.answered_model == Config.AI_MODEL

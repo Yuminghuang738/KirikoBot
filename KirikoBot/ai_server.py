@@ -165,6 +165,13 @@ class AiServer:
         self.source: str = "chat"
         self.group_id: str = ""
 
+        # 这一轮**实际**是谁答的：provider 层记真值，记账优先用它（回落时就是
+        # 回落后的那个）。取不到时由记账方自己回落或留空——宁可不写归属，
+        # 也不写错的归属。
+        self.answered_provider: str = ""
+        self.answered_model: str = ""
+        self.answered_fallback: str = ""
+
         # antigravity provider 用：工具回调需要 robot，工具执行完的调用记录
         # 也要交回 main 记账（provider 内部跑完了 SDK 的工具循环）。
         self.robot: Any = None
@@ -237,6 +244,11 @@ class AiServer:
                 "provider_fallback=gemini→background error=%s source=%s group=%s",
                 error, self.source, self.group_id,
             )
+            # 这一轮其实是后台答的：归属必须改成后台，否则会被记成 Gemini，
+            # 面板上就是「Gemini 的回复」顶着网关的模型名。
+            self.answered_provider = ai_capabilities.background_caps().name
+            self.answered_model = Config.AI_MODEL
+            self.answered_fallback = f"gemini:{error}"
 
         request_dict: dict[str, Any] = {
             "messages": [
@@ -370,6 +382,11 @@ class AiServer:
         except Exception:
             logger.exception("Failed to process markdown content")
             self.ai_text = raw_content
+        # 归属：这一轮是 Gemini 答的。不写的话记账读到的是 `model_type`（网关
+        # 模型），面板会把 Gemini 的回复标成 DS-4.1——正好违反用户的要求。
+        self.model_type = Config.GEMINI_MODEL
+        self.answered_provider = "gemini"
+        self.answered_model = Config.GEMINI_MODEL
 
     def _antigravity_request(self) -> None:
         """主对话走 SDK：Agent 内部完成工具循环，这里只收最终文本。"""
@@ -428,6 +445,9 @@ class AiServer:
             logger.info(
                 "followup_provider=background tools=%d", len(original_tool_calls)
             )
+            # 这一句是后台后端补的：归属跟着后台走，别顶着 Gemini 的名字。
+            self.answered_provider = ai_capabilities.background_caps().name
+            self.answered_model = Config.AI_MODEL
         # Capture original message fields before resetting. reasoning_content MUST be
         # passed back to the API when thinking mode is enabled, or DeepSeek returns 400.
         original_content = self.ai_message.get("content", "")
