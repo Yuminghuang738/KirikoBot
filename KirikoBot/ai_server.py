@@ -307,7 +307,11 @@ class AiServer:
     def _antigravity_request(self) -> None:
         """主对话走 SDK：Agent 内部完成工具循环，这里只收最终文本。"""
         started = time.perf_counter()
-        text, usage, error = antigravity_provider.chat(self)
+        try:
+            text, usage, error = antigravity_provider.chat(self)
+        except Exception as exc:   # provider 自身的最后一道闸
+            logger.exception("antigravity provider 抛出未处理异常")
+            text, usage, error = "", {}, f"{type(exc).__name__}: {exc}"
         self.last_usage = usage or {}
         if error:
             self._record("chat", started, data=usage or None,

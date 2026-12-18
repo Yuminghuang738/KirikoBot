@@ -66,6 +66,9 @@ _UNAVAILABLE = "antigravity 不可用"
 _WORKSPACE_DIR = os.path.join(tempfile.gettempdir(), "kiriko_ag_ws")
 # 轨迹落盘目录：SDK 不清理，我们只保留最近若干个。
 _SAVE_DIR = os.path.join(tempfile.gettempdir(), "kiriko_ag_sessions")
+# SDK 默认把应用数据写到 $HOME/.gemini/antigravity；容器换用户或 HOME 只读时
+# 会变成每条消息都「服务不可用」。固定在临时目录，和 HOME 无关。
+_APP_DATA_DIR = os.path.join(tempfile.gettempdir(), "kiriko_ag_app")
 _KEEP_SESSIONS = 30
 
 
@@ -164,8 +167,8 @@ def _model_target(sdk: dict[str, Any], *, thinking: bool) -> Any:
 
 
 def _ensure_dirs() -> tuple[str, str]:
-    os.makedirs(_WORKSPACE_DIR, exist_ok=True)
-    os.makedirs(_SAVE_DIR, exist_ok=True)
+    for path in (_WORKSPACE_DIR, _SAVE_DIR, _APP_DATA_DIR):
+        os.makedirs(path, exist_ok=True)
     return _WORKSPACE_DIR, _SAVE_DIR
 
 
@@ -224,6 +227,7 @@ def _build_config(
         ),
         "workspaces": [workspace],
         "save_dir": save_dir,
+        "app_data_dir": _APP_DATA_DIR,
     }
     if budget:
         cfg_kwargs["budget_config"] = sdk["BudgetConfig"](**budget)
@@ -341,6 +345,11 @@ def run(
             )
             return "", {}, "timeout"
         return out.get("text", ""), out.get("usage", {}) or {}, out.get("error", "")
+    except Exception as exc:
+        # 配置校验（pydantic / mime / 参数）出错也走这里：业务层只该看到错误
+        # 文案，不该被 provider 的异常打断。
+        logger.exception("antigravity 调用失败（配置或运行时异常）")
+        return "", {}, f"{type(exc).__name__}: {exc}"
     finally:
         _AGENT_LOCK.release()
 
@@ -485,7 +494,13 @@ def chat(ai_server: Any) -> tuple[str, dict[str, Any], str]:
     sdk = _load_sdk()
     if sdk is None:
         return "", {}, _UNAVAILABLE
-    tools = _make_tool_wrappers(sdk, ai_server, getattr(ai_server, "tools", []) or [])
+    try:
+        tools = _make_tool_wrappers(
+            sdk, ai_server, getattr(ai_server, "tools", []) or [],
+        )
+    except Exception as exc:
+        logger.exception("antigravity 工具包装失败")
+        return "", {}, f"{type(exc).__name__}: {exc}"
     prompt = build_prompt(getattr(ai_server, "history_list", []) or [],
                           getattr(ai_server, "user_text", "") or "")
     budget: dict[str, int] = {}
