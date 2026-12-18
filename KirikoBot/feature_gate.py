@@ -39,7 +39,6 @@ FEATURE_DEFS: list[dict[str, str]] = [
     {"key": "group_stats",     "label": "发言统计",     "category": "群功能",   "desc": "统计群内当天的发言情况"},
     {"key": "context_read",    "label": "语境读取",     "category": "群功能",   "desc": "需要时读取群里的近期聊天记录来理解语境"},
     {"key": "explain_self",    "label": "执行回放",     "category": "群功能",   "desc": "调试用：把上一轮的思维链原文/工具调用/回复原文照录发出来，不经 AI 转述"},
-    {"key": "voice",           "label": "语音回复",     "category": "群功能",   "desc": "偶尔直接用语音说话，而不是打字（需要 QQ 的 AI 语音功能）"},
     {"key": "dsh_agent",       "label": "超级大脑",     "category": "重度任务", "desc": "调用本地 DeepSeek Harness 智能体执行复杂编程与深度分析"},
     {"key": "send_file",       "label": "发送文件",     "category": "群功能",   "desc": "允许机器人向群聊或私聊发送本地文件"},
     {"key": "memory_layers",   "label": "记忆分层",     "category": "对话",     "desc": "较早对话滚动压缩成摘要，原文窗口扩到 24 条（默认关，试点开启）"},
@@ -73,7 +72,6 @@ TOOL_FEATURE: dict[str, str] = {
     "group_stats": "group_stats",
     "read_context": "context_read",
     "explain_self": "explain_self",
-    "send_voice": "voice",
     "dsh_agent": "dsh_agent",
     "send_file": "send_file",
 }
