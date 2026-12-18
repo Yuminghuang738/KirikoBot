@@ -124,3 +124,6 @@ eval/out/
 .temp_ip
 temp_*.py
 docker-compose-new.yml
+
+# 表情包是运行时数据，不进仓库（仓库里只保留塔罗牌面 carside_picture/）
+KirikoBot/stickers/
