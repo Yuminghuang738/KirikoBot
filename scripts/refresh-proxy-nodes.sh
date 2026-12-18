@@ -79,6 +79,7 @@ fi
 WORK="$(mktemp -d)"
 SUBCONV_CID=""
 cleanup() {
+    [[ -n "${SRV_PID:-}" ]] && kill "$SRV_PID" >/dev/null 2>&1 || true
     [[ -n "$SUBCONV_CID" ]] && docker rm -f "$SUBCONV_CID" >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
@@ -111,8 +112,13 @@ if grep -q '^proxies:' "$WORK/sub.raw"; then
     log "订阅已是 clash yaml，跳过 subconverter"
     cp "$WORK/sub.raw" "$WORK/converted.yaml"
 else
-    log "交给 subconverter 转 clash"
-    SUBCONV_CID="$(docker run -d --rm -p 127.0.0.1:25500:25500 "$SUBCONV_IMAGE")" \
+    log "交给 subconverter 转 clash（内容本地喂，不让它自己去拉订阅）"
+    # 关键：订阅域名对直连返 403（实测直连 403、经 proxy 200，与 UA 无关），
+    # 而 subconverter 容器自己没有任何代理。所以**不能**把原始订阅 URL 交给它——
+    # 它去拉必失败。做法：subconverter 用 host 网络，另起一个只监听 127.0.0.1
+    # 的静态文件服务，把它要拉的地址指向「我们已经经代理取到的那份内容」。
+    # 副作用：订阅地址不进任何 argv，连 subconverter 也看不到它。
+    SUBCONV_CID="$(docker run -d --rm --network host "$SUBCONV_IMAGE")" \
         || die "启动 subconverter 失败（镜像 $SUBCONV_IMAGE 拉不到？）"
     READY=0
     for _ in $(seq 1 30); do
@@ -121,13 +127,30 @@ else
     done
     (( READY )) || die "subconverter 30 秒内没起来"
 
-    # 订阅链接既不能进 argv（宿主机 ps 能看见），也不能进 shell 历史：
-    # urlencode 从 stdin 读，请求参数用 curl 的 `-K -` 从 stdin 读配置。
-    ENC="$(printf '%s' "$URL" | python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.stdin.read().strip(),safe=""))')" \
-        || die "urlencode 失败（需要 python3）"
-    printf 'url = "http://127.0.0.1:25500/sub?target=clash&url=%s&emoji=false&udp=true&tfo=false&new_name=true"\n' "$ENC" \
-        | curl -fsSL --max-time 120 -K - -o "$WORK/converted.yaml" \
-        || die "subconverter 转换失败（400 且 body 为 No nodes were found 表示当前订阅格式这个版本解析不了）"
+    SRV_PORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')" \
+        || die "取空闲端口失败"
+    python3 -m http.server "$SRV_PORT" --bind 127.0.0.1 --directory "$WORK" >/dev/null 2>&1 &
+    SRV_PID=$!
+    SRV_READY=0
+    for _ in $(seq 1 20); do
+        if curl -fsS -o /dev/null "http://127.0.0.1:$SRV_PORT/sub.raw" 2>/dev/null; then SRV_READY=1; break; fi
+        sleep 1
+    done
+    if (( ! SRV_READY )); then
+        kill "$SRV_PID" 2>/dev/null || true
+        die "本地内容服务没起来（端口 $SRV_PORT）"
+    fi
+
+    ENC_LOCAL="$(printf 'http://127.0.0.1:%s/sub.raw' "$SRV_PORT" \
+        | python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.stdin.read().strip(),safe=""))')" \
+        || { kill "$SRV_PID" 2>/dev/null || true; die "urlencode 失败（需要 python3）"; }
+    HTTP_CODE="$(curl -s -o "$WORK/converted.yaml" -w '%{http_code}' --max-time 120 \
+        "http://127.0.0.1:25500/sub?target=clash&url=$ENC_LOCAL&emoji=false&udp=true&tfo=false&new_name=true")" \
+        || { kill "$SRV_PID" 2>/dev/null || true; die "subconverter 请求失败"; }
+    kill "$SRV_PID" 2>/dev/null || true
+    if [[ "$HTTP_CODE" != "200" ]]; then
+        die "subconverter 转换失败（http=$HTTP_CODE；docker logs $SUBCONV_CID 看原因）"
+    fi
 fi
 
 # 抽出 proxies: 段（顶层键，到下一个小写字母开头的顶层键为止）
