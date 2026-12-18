@@ -65,11 +65,11 @@ class Config:
         or "deepseek-flash"
     )
     # 思考档位（low / high / max），只在「这一轮确实要思考」时下发。
-    # 它是档位不是开关：思不思考由 provider 的 thinking 开关决定
-    # （见 ai_capabilities.supports_thinking_toggle）。所以这个值只管主对话
-    # 的档位，vision / judge / profile / summary 一律显式关思考，与它无关。
-    # 反过来：后端没有 thinking 开关时，客户端只能不下发思考参数、落到服务端
-    # 自己的默认档，这一点从这里保证不了，只能靠能力位显式声明。
+    # 它是档位不是开关：关思考由 ai_capabilities.reasoning_off_value 表达
+    # （DeepSeek 是 "none"），所以这个值只管主对话的档位，vision / judge /
+    # profile / summary 一律显式关思考，与它无关。
+    # 反过来：后端不认 reasoning_effort、或者没有可靠的关闭值时，客户端只能
+    # 不下发该字段、落到服务端默认档——这一点只能靠能力位声明，配不动。
     AI_REASONING_EFFORT: Final[str] = (
         (os.getenv("AI_REASONING_EFFORT") or "").strip()
         or os.getenv("DEEPSEEK_REASONING_EFFORT")

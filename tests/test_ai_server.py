@@ -86,8 +86,9 @@ def test_quick_chat_success(monkeypatch, records):
 
     assert quick_chat("系统", "问题", max_tokens=123, temperature=0.2) == "你好"
     assert captured["json"]["max_tokens"] == 123
-    assert captured["json"]["thinking"] == {"type": "disabled"}
-    assert "reasoning_effort" not in captured["json"]
+    # 关思考唯一的表达方式是 reasoning_effort，厂商私有的 thinking 字段不再下发
+    assert captured["json"]["reasoning_effort"] == "none"
+    assert "thinking" not in captured["json"]
     assert records and records[0]["success"] is True
     assert records[0]["kind"] == "quick"
 
@@ -102,8 +103,8 @@ def test_quick_chat_thinking_adds_reasoning_effort(monkeypatch, records):
     monkeypatch.setattr(ai_server.requests, "post", fake_post)
     quick_chat("s", "u", thinking=True, source="judge")
 
-    assert captured["json"]["thinking"] == {"type": "enabled"}
-    assert captured["json"]["reasoning_effort"] == Config.DEEPSEEK_REASONING_EFFORT
+    assert "thinking" not in captured["json"]
+    assert captured["json"]["reasoning_effort"] == Config.AI_REASONING_EFFORT
     assert records[0]["source"] == "judge"
 
 
@@ -178,7 +179,8 @@ def test_ai_request_success_parses_message(use_session, records):
     body = json.loads(session.calls[0][1]["data"])
     assert body["model"] == Config.DEEPSEEK_MODEL
     assert body["tools"] == [{"t": 1}]
-    assert body["thinking"] == {"type": "disabled"}
+    assert body["reasoning_effort"] == "none"
+    assert "thinking" not in body
     assert body["messages"][0]["role"] == "system"
     assert body["messages"][-1] == {"content": "问题", "role": "user"}
     assert records[0]["kind"] == "chat" and records[0]["success"] is True
@@ -190,7 +192,7 @@ def test_ai_request_thinking_enabled_sends_effort(use_session, records):
     server.ai_request()
 
     body = json.loads(session.calls[0][1]["data"])
-    assert body["thinking"] == {"type": "enabled"}
+    assert "thinking" not in body
     assert body["reasoning_effort"] == "high"
 
 
@@ -430,9 +432,10 @@ def test_format_for_qq_strips_markdown_and_truncates():
 
 # ── 后台调用一律「关思考」：谁都不许悄悄开档位 ────────────────────
 #
-# `thinking` 是开关、`reasoning_effort` 只是档位。judge / profile / summary
-# 这些调用本来就该不思考；一旦某个调用点漏了开关或顺手带上档位，主对话的
-# 延迟和费用会被拖回去，而且是静默的。所以每个 source 单独钉一遍 payload。
+# 关思考唯一的下发方式就是 `reasoning_effort` 的「关」值（DeepSeek 是 none）。
+# judge / profile / summary 这些调用本来就该不思考；一旦某个调用点漏了这个值、
+# 或者顺手带上一个档位，主对话的延迟和费用会被拖回去，而且是静默的——DeepSeek
+# 不校验枚举值，错值按默认档跑，没有错误码兜底。所以每个 source 单独钉一遍。
 
 def _capture_wire(monkeypatch, *, fail=False):
     """把 quick_chat 真正发出去的 payload 截下来。返回可读的 dict。
@@ -453,8 +456,8 @@ def _capture_wire(monkeypatch, *, fail=False):
 
 
 def _assert_thinking_off(captured):
-    assert captured["json"]["thinking"] == {"type": "disabled"}, "后台调用必须显式关思考"
-    assert "reasoning_effort" not in captured["json"], "关思考的请求不该带档位"
+    assert "thinking" not in captured["json"], "厂商私有的 thinking 字段不该再下发"
+    assert captured["json"]["reasoning_effort"] == "none", "后台调用必须显式关思考"
 
 
 def test_judge_call_disables_thinking(monkeypatch):
