@@ -83,7 +83,7 @@ def test_quick_chat_success(monkeypatch, records):
         captured.update(json=json, timeout=timeout)
         return FakeResponse({"choices": [{"message": {"content": "  你好  "}}]})
 
-    monkeypatch.setattr(ai_server.requests, "post", fake_post)
+    monkeypatch.setattr(ai_server.ai_proxy, "post", fake_post)
 
     assert quick_chat("系统", "问题", max_tokens=123, temperature=0.2) == "你好"
     assert captured["json"]["max_tokens"] == 123
@@ -101,7 +101,7 @@ def test_quick_chat_thinking_adds_reasoning_effort(monkeypatch, records):
         captured.update(json=json)
         return FakeResponse({"choices": [{"message": {"content": "ok"}}]})
 
-    monkeypatch.setattr(ai_server.requests, "post", fake_post)
+    monkeypatch.setattr(ai_server.ai_proxy, "post", fake_post)
     quick_chat("s", "u", thinking=True, source="judge")
 
     assert "thinking" not in captured["json"]
@@ -116,7 +116,7 @@ def test_quick_chat_without_system_prompt(monkeypatch):
         captured.update(json=json)
         return FakeResponse({"choices": [{"message": {"content": "x"}}]})
 
-    monkeypatch.setattr(ai_server.requests, "post", fake_post)
+    monkeypatch.setattr(ai_server.ai_proxy, "post", fake_post)
     quick_chat("", "只有用户")
     assert captured["json"]["messages"] == [{"role": "user", "content": "只有用户"}]
 
@@ -125,7 +125,7 @@ def test_quick_chat_http_error_returns_none(monkeypatch, records):
     def fake_post(url, headers=None, json=None, timeout=None):
         raise requests.ConnectionError("down")
 
-    monkeypatch.setattr(ai_server.requests, "post", fake_post)
+    monkeypatch.setattr(ai_server.ai_proxy, "post", fake_post)
 
     assert quick_chat("s", "u") is None
     assert records[0]["success"] is False
@@ -346,7 +346,7 @@ def test_vision_remote_url_downloads_first(use_session, records, monkeypatch):
         def iter_content(self, size):
             return [b"IMG"]
 
-    monkeypatch.setattr(ai_server.requests, "get", lambda *a, **k: FakeGet())
+    monkeypatch.setattr(ai_server.ai_proxy, "get", lambda *a, **k: FakeGet())
     session = use_session(FakeSession(FakeResponse({"choices": [{"message": {"content": "远程图"}}]})))
 
     result = AiServer.vision_analyze("https://example.com/a.jpg")
@@ -452,7 +452,7 @@ def _capture_wire(monkeypatch, *, fail=False):
             raise requests.ConnectionError("offline test")
         return FakeResponse({"choices": [{"message": {"content": "{}"}}]})
 
-    monkeypatch.setattr(ai_server.requests, "post", fake_post)
+    monkeypatch.setattr(ai_server.ai_proxy, "post", fake_post)
     return captured
 
 

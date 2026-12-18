@@ -12,7 +12,9 @@ from requests.adapters import HTTPAdapter, Retry
 
 import ai_capabilities
 import ai_metrics
+import ai_proxy
 import antigravity_provider
+import gemini_provider
 from config import Config
 
 logger = logging.getLogger(__name__)
@@ -79,7 +81,8 @@ def quick_chat(
     payload: dict[str, Any] = {
         "messages": messages,
         "model": model or Config.AI_MODEL,
-        **ai_capabilities.reasoning_param(thinking),
+        **ai_capabilities.reasoning_param(
+            thinking, caps=ai_capabilities.background_caps()),
         "max_tokens": max_tokens,
         "temperature": temperature,
         "stream": False,
@@ -87,7 +90,9 @@ def quick_chat(
 
     started = time.perf_counter()
     try:
-        resp = requests.post(
+        # 后台任务一律直连网关：ai_proxy.post 关掉 trust_env，环境里残留的
+        # HTTPS_PROXY 不会把它送出境。
+        resp = ai_proxy.post(
             _resolve_chat_url(Config.AI_BASE_URL),
             headers={
                 "Content-Type": "application/json",
@@ -100,7 +105,7 @@ def quick_chat(
         data = resp.json()
         ai_metrics.record(
             source=source, kind="quick", model=payload["model"],
-            provider=ai_capabilities.current().name,
+            provider=ai_capabilities.background_caps().name,
             latency_ms=(time.perf_counter() - started) * 1000,
             usage=data, success=True,
         )
@@ -108,14 +113,14 @@ def quick_chat(
     except requests.RequestException as exc:
         logger.info("quick_chat: API unavailable")
         ai_metrics.record(source=source, kind="quick", model=payload["model"],
-                          provider=ai_capabilities.current().name,
+                          provider=ai_capabilities.background_caps().name,
                           latency_ms=(time.perf_counter() - started) * 1000,
                           success=False, error=f"{type(exc).__name__}: {exc}")
         return None
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         logger.exception("quick_chat: unexpected response shape")
         ai_metrics.record(source=source, kind="quick", model=payload["model"],
-                          provider=ai_capabilities.current().name,
+                          provider=ai_capabilities.background_caps().name,
                           latency_ms=(time.perf_counter() - started) * 1000,
                           success=False, error=f"{type(exc).__name__}: {exc}")
         return None
@@ -160,6 +165,13 @@ class AiServer:
         self.source: str = "chat"
         self.group_id: str = ""
 
+        # 这一轮**实际**是谁答的：provider 层记真值，记账优先用它（回落时就是
+        # 回落后的那个）。取不到时由记账方自己回落或留空——宁可不写归属，
+        # 也不写错的归属。
+        self.answered_provider: str = ""
+        self.answered_model: str = ""
+        self.answered_fallback: str = ""
+
         # antigravity provider 用：工具回调需要 robot，工具执行完的调用记录
         # 也要交回 main 记账（provider 内部跑完了 SDK 的工具循环）。
         self.robot: Any = None
@@ -181,6 +193,8 @@ class AiServer:
     @staticmethod
     def _create_session() -> requests.Session:
         session = requests.Session()
+        # 不回落到环境里的 HTTPS_PROXY：出境与否只由 ai_proxy 决定。
+        session.trust_env = False
         retry_strategy = Retry(
             total=Config.MAX_RETRIES,
             backoff_factor=1.0,
@@ -216,6 +230,26 @@ class AiServer:
             self._antigravity_request()
             return
 
+        # 主对话第一跳：Gemini。**每一轮只发这一次**——免费档 5 次/分钟，多打
+        # 一次就是群聊卡死。工具调用和回复文本在同一条响应里回来，执行完工具就
+        # 直接用那段 content（见 follow_up_request），绝不把工具结果再喂回去。
+        if ai_capabilities.gemini_active():
+            message, error = gemini_provider.request(self)
+            if not error:
+                self._accept_gemini(message)
+                return
+            # 静默回落：换成后台那条链路重发一次，用户不该看到报错，但日志里
+            # 必须留下「这一轮其实是后台答的」——否则线上体感变慢查不出来。
+            logger.warning(
+                "provider_fallback=gemini→background error=%s source=%s group=%s",
+                error, self.source, self.group_id,
+            )
+            # 这一轮其实是后台答的：归属必须改成后台，否则会被记成 Gemini，
+            # 面板上就是「Gemini 的回复」顶着网关的模型名。
+            self.answered_provider = ai_capabilities.background_caps().name
+            self.answered_model = Config.AI_MODEL
+            self.answered_fallback = f"gemini:{error}"
+
         request_dict: dict[str, Any] = {
             "messages": [
                 {"content": self.system_text, "role": "system"},
@@ -224,7 +258,8 @@ class AiServer:
             ],
             "model": self.model_type,
             **ai_capabilities.reasoning_param(
-                self.thinking_type == "enabled", effort=self.reasoning_effort),
+                self.thinking_type == "enabled", effort=self.reasoning_effort,
+                caps=ai_capabilities.background_caps()),
             "response_format": {"type": "text"},
             "max_tokens": 6000,
             "frequency_penalty": 0,
@@ -239,7 +274,11 @@ class AiServer:
         }
         # 后端不声明工具能力时连 schema 都不发：沙箱型后端会直接拒掉带 tools
         # 的请求，而发了却用不了等于让模型调一个注定失败的工具。
-        if ai_capabilities.current().supports_tools and self.tools:
+        gateway_caps = (
+            ai_capabilities.background_caps() if ai_capabilities.gemini_active()
+            else ai_capabilities.current()
+        )
+        if gateway_caps.supports_tools and self.tools:
             request_dict["tools"] = self.tools
             request_dict["tool_choice"] = "auto"
 
@@ -326,6 +365,32 @@ class AiServer:
             logger.exception("Failed to process markdown content")
             self.ai_text = raw_content
 
+    def _accept_gemini(self, message: dict[str, Any]) -> None:
+        """收下 Gemini 的第一条响应。
+
+        `content` 和 `tool_calls` 可以同时存在：那段文本就是这一轮要发给群里的
+        话，工具由 `main.py` 接着执行。这条路径**不再发第二个请求**，所以文案
+        在这里就落到 `ai_text`，`follow_up_request` 看到它非空就直接返回。
+        """
+        self.ai_message = message
+        # Gemini 不回传 reasoning_content，也不接受把它喂回去；留着上一个后端的
+        # 残留只会污染日志和 explain_self。
+        self.reasoning_content = ""
+        raw_content = message.get("content") or ""
+        try:
+            self.ai_text = self._format_for_qq(raw_content)
+        except Exception:
+            logger.exception("Failed to process markdown content")
+            self.ai_text = raw_content
+        # 归属：这一轮是 Gemini 答的。不写的话记账读到的是 `model_type`（网关
+        # 模型），面板会把 Gemini 的回复标成 DS-4.1——正好违反用户的要求。
+        #
+        # `model_type` 不动：它只管**发出去的请求**用哪个模型。后台补话那条路
+        # 打的是网关，要是这里把它换成 Gemini 的模型名，工具轮补话就会拿一个
+        # 网关没有的模型去请求（400/404，用户这一轮收不到回复，日志还正常）。
+        self.answered_provider = "gemini"
+        self.answered_model = Config.GEMINI_MODEL
+
     def _antigravity_request(self) -> None:
         """主对话走 SDK：Agent 内部完成工具循环，这里只收最终文本。"""
         started = time.perf_counter()
@@ -369,6 +434,23 @@ class AiServer:
         if antigravity_provider.available():
             # SDK 的 Agent 自己循环到最终答复，不需要第二条 follow-up。
             return
+        if ai_capabilities.gemini_active():
+            # 主对话是 Gemini：响应里已经带了要发的话，就直接用它，**不再发请求**。
+            # 一轮里对 Gemini 只允许一次调用（免费档 5 次/分钟）。
+            if (self.ai_text or "").strip():
+                logger.info(
+                    "followup_provider=gemini(inline) tools=%d",
+                    len(original_tool_calls),
+                )
+                return
+            # 只有工具确实要一句措辞、而 Gemini 那条响应里没有文本时，才由后台
+            # 后端补这一句。混合情况要能在日志里数出来。
+            logger.info(
+                "followup_provider=background tools=%d", len(original_tool_calls)
+            )
+            # 这一句是后台后端补的：归属跟着后台走，别顶着 Gemini 的名字。
+            self.answered_provider = ai_capabilities.background_caps().name
+            self.answered_model = Config.AI_MODEL
         # Capture original message fields before resetting. reasoning_content MUST be
         # passed back to the API when thinking mode is enabled, or DeepSeek returns 400.
         original_content = self.ai_message.get("content", "")
@@ -379,7 +461,7 @@ class AiServer:
         # Build messages: system + history + user + assistant(tool_calls) + tool_results
         assistant_msg: dict[str, Any] = {"role": "assistant", "tool_calls": original_tool_calls}
         # 严格厂商收到私有字段会 400：只有对方声明支持才回传。
-        if original_reasoning and ai_capabilities.current().supports_reasoning_passthrough:
+        if original_reasoning and ai_capabilities.background_caps().supports_reasoning_passthrough:
             assistant_msg["reasoning_content"] = original_reasoning
         if original_content:
             assistant_msg["content"] = original_content
@@ -394,9 +476,12 @@ class AiServer:
 
         request_dict: dict[str, Any] = {
             "messages": follow_up_messages,
+            # 发送模型：这条路打的是后台网关，永远是网关那一档。主对话是 Gemini
+            # 时 `answered_model` 才是 Gemini，别把两个语义混回一个字段。
             "model": self.model_type,
             **ai_capabilities.reasoning_param(
-                self.thinking_type == "enabled", effort=self.reasoning_effort),
+                self.thinking_type == "enabled", effort=self.reasoning_effort,
+                caps=ai_capabilities.background_caps()),
             "max_tokens": 6000,
             "frequency_penalty": 0,
             "presence_penalty": 0,
@@ -462,13 +547,14 @@ class AiServer:
         import base64
         import os as _os
         import tempfile
-        import requests as _requests
 
         # Determine content: if it's a remote URL, try downloading first
         local_path = None
         if image_url_or_path.startswith(("http://", "https://")):
             try:
-                r = _requests.get(image_url_or_path, timeout=10, stream=True)
+                # 用户发来的图片 URL：直连、不读环境代理（ai_proxy.get 里
+                # session.trust_env = False），只有 Google 生成式接口才出境。
+                r = ai_proxy.get(image_url_or_path, timeout=10, stream=True)
                 r.raise_for_status()
                 ext = _os.path.splitext(image_url_or_path.split("?")[0])[1].lower() or ".png"
                 if ext not in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
@@ -535,7 +621,8 @@ class AiServer:
             "temperature": temperature,
             # Image understanding / sticker tagging needs no chain-of-thought;
             # leaving it on would silently run at the default `high` effort.
-            **ai_capabilities.reasoning_param(False),
+            **ai_capabilities.reasoning_param(
+                False, caps=ai_capabilities.background_caps()),
         }
 
         session = AiServer._create_session()
