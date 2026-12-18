@@ -184,13 +184,8 @@ class Config:
     MAX_RETRIES: Final[int] = 3
 
     # ── AI usage metrics ──────────────────────────────
-    # Peak rates in USD per 1M tokens for deepseek-flash (off-peak is half).
-    # Defaults match https://api-docs.deepseek.com/quick_start/pricing — prices
-    # change, so override in .env rather than editing code.
-    AI_PRICE_CACHE_HIT: Final[float] = float(os.getenv("AI_PRICE_CACHE_HIT") or 0.006)
-    AI_PRICE_CACHE_MISS: Final[float] = float(os.getenv("AI_PRICE_CACHE_MISS") or 0.30)
-    AI_PRICE_OUTPUT: Final[float] = float(os.getenv("AI_PRICE_OUTPUT") or 1.20)
-    # Peak hours are 01:00-04:00 and 06:00-10:00 UTC, Mon-Fri.
+    # 只记次数 / token / 延迟 / 成败，不算钱：单价只对 DeepSeek 有效，换成别家
+    # provider 就是假数字，而 token 数留着，将来要算随时能算。
     AI_METRICS_ENABLED: Final[bool] = os.getenv("AI_METRICS_ENABLED", "1") == "1"
 
     # ── Data retention & backups ──────────────────────    # Raw message tables grow forever otherwise. 0 disables pruning.
@@ -264,15 +259,6 @@ class Config:
     # that resets the instant the counting window rolls over isn't human
     # either. The mood decays to normal over this many minutes.
     MOOD_COOLDOWN_MINUTES: Final[int] = int(os.getenv("MOOD_COOLDOWN_MINUTES") or 30)
-
-    # ── AI voice (QQ's own synthesis, via LLOneBot) ────
-    # The model decides on its own whether to speak instead of type. Voice is
-    # group-only (the LLOneBot endpoint is send_group_ai_record) and needs QQ's
-    # AI voice feature to be available, so every failure falls back to text.
-    VOICE_ENABLED: Final[bool] = os.getenv("VOICE_ENABLED", "1") == "1"
-    # Kiriko is an 18-year-old tsundere girl, so this is the default timbre.
-    # Verified present via get_ai_characters: lucy-voice-f38 = 傲娇少女.
-    VOICE_DEFAULT_CHARACTER: Final[str] = os.getenv("VOICE_DEFAULT_CHARACTER") or "lucy-voice-f38"
 
     # ── DeepSeek Harness (DSH) 超级大脑扩展 ──────────────
     # 当遇到复杂编程、运行代码、深度分析或重度长任务时，作为 Agent 工具委派给本地 DSH 实例。
