@@ -423,3 +423,16 @@ cd /root/kirikobot && docker compose up -d my-robot
 ```
 
 `gemini_active()` 要求「开关是 gemini + key 非空」同时成立，所以清空 `GEMINI_API_KEY` 也能关掉这一跳。
+
+## 13. 查「重启后有多少错误」时，别用裸时间戳给 `docker logs --since`
+
+2026-12-19 实测踩过一次：Aya 用 `docker logs --since "2026-12-19 02:33:47"` 数重启后的 `Judge returned non-JSON`，得到 **7 次**；而用 `--since 12m` 相对窗口重查是 **0 次**。差出来的 7 条全是重启**之前**的行。
+
+原因：宿主机时区是 CST，而 `docker logs` 把不带时区的裸时间按**容器/主机的本地时间**解释，加上我们所有 `ai_calls.timestamp` 存的也是本地时间，两套口径一混，边界附近的计数量就对不上。
+
+规矩：
+
+- **数「重启后」的事情，一律用相对窗口**：`docker logs --since 5m`、`--since 12m`。窗口起点取「现在减去重启至今的时长」，别写绝对时间。
+- **对数要带一个已知基准**：先 `docker inspect --format '{{.State.StartedAt}}'` 拿到 UTC 的 StartedAt，再用相对窗口。两个口径同时给出，别只报一个数。
+- 数据库那一侧同理：`ai_calls.timestamp` 是**本地时间**字符串，`StartedAt` 是 **UTC**（ISO8601 带 Z）。拿 UTC 的时间串去比本地时间戳的列，必然错。
+- 这条不是格式洁癖：那次差出来的 7 次会让「修复是否生效」的结论反过来。

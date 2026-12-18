@@ -309,7 +309,7 @@
    理由：now 会一次性清掉全部不可达 blob（数量随对象进出漂动，别把具体数字写死）；其中一部分是尚未归档的历史残留，先留缓冲。
 3. **删分支前跑一遍体检**：`git fsck --unreachable | grep 'unreachable commit'` 必须是空输出。有输出就先 tag 钉住再动。
 4. **判「内容是否已在 main」按上面规矩 4 的逐文件比对**，别用 `git branch --merged` 或 `git cherry`（squash 合并下都会误报）。
-5. **贴纸历史已于 2026-12-19 用 `git filter-repo` 清掉（已完成，不要再做第二次）**：表情包（`KirikoBot/stickers/`，含改名前的旧路径 `QQRobot/stickers/`）与 `robot.db.bak` 已从全部历史移除，`.git` 从 GB 级降到 **~19MB**，`git rev-list --objects --all | grep -c 'KirikoBot/stickers/'` = **0**。
+5. **贴纸历史已于 2026-12-19 用 `git filter-repo` 清掉（已完成，不要再做第二次）**：表情包（`KirikoBot/stickers/`，含改名前的旧路径 `QQRobot/stickers/`）与 `robot.db.bak` 已从全部历史移除，`.git` 从 GB 级降到 **~20MB 量级**（这个数随 `git fetch` 增长，别当常量引用；2026-12-19 实测 18–21MB 之间浮动），`git rev-list --objects --all | grep -c 'KirikoBot/stickers/'` = **0**。
    **保留的规则**：贴纸和 DB 备份都是**运行时数据，不许进仓库**（`.gitignore` 里有 `KirikoBot/stickers/`、`*.db.new-*`、`*.db.local-before-sync.*`）。
    **再重写要满足的代价条款仍然有效**：任何再次改写历史的操作会换掉所有 commit sha、作废所有人的对账与审查记录，必须事先 announce + 全量 bundle 备份 + 用户明确点头，并且是单独窗口。**默认永不执行。**
 6. **bundle 兜底**：`/root/kirikobot-archive/kirikobot-orphans-2026-12-18.bundle`（195M，145 refs）是这批对象的离仓副本；仓库重建后再被清理时从这里取回。
@@ -330,7 +330,7 @@ grep -rn --include='*.py' -E '^\s*(import|from)\s+(<包名>)' KirikoBot/
 |---|---|---|
 | `numpy`、`scipy`、`tabulate`、`bs4` | **0** | 镜像里的纯垃圾，重建不会丢任何在用的东西 |
 | `edge_tts` | 0 处（**历史**：曾仅被 `tts_engine.py:2`、`tts_service.py:13` 引用，这两份死代码已随语音功能下线删除，现文件不存在） | 已删除，符合预期 |
-| `beautifulsoup4` | 0 | 早在 `92702c6`（删新闻爬虫）就从 requirements.txt 移除了，现在不在里面 |
+| `beautifulsoup4` | 0 | 删新闻爬虫那次就从 requirements.txt 移除了，现在不在里面（提交 sha 见本章开头说明：**旧 sha 作废、不能拿去 `cat-file`**）|
 
 **`docker compose up --build` 的禁令保留，但理由换成**：服务器 2 核 1.6G，在上面构建又慢又可能 OOM，而且当前不需要重建镜像。
 **不要再用「重建会丢依赖」当理由**——已核实不成立。requirements.txt 与镜像的剩余差异属于「镜像有闲杂包」，等 tts 删干净后，下次有正当理由重建时一起清，在那之前不用管。
