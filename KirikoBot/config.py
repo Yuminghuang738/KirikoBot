@@ -85,6 +85,32 @@ class Config:
     DEEPSEEK_MODEL: Final[str] = AI_MODEL
     DEEPSEEK_REASONING_EFFORT: Final[str] = AI_REASONING_EFFORT
 
+    # ── 出境代理 ──────────────────────────────────────
+    # 只有发往 Google 生成式 API 的请求显式传它（见 ai_proxy / gemini_provider）；
+    # 网关、QQ、网易云、用户发来的图片 URL 一律直连，**不读 HTTPS_PROXY**。
+    # 用 compose 服务名，容器重建换 IP 也不失效；显式配成空串 = 不用代理。
+    AI_PROXY: Final[str] = (
+        os.getenv("AI_PROXY", "http://proxy:7890") or ""
+    ).strip()
+
+    # ── 主对话第一跳：Gemini（OpenAI 兼容端点）────────────
+    # 和 AI_BASE_URL 是**两条链路**，不是同一家厂商的两套配置：主对话每轮先问
+    # 这里一次，判官 / 画像 / 记忆 / 摘要 / 视觉仍然打 AI_BASE_URL 那个网关。
+    # GEMINI_API_KEY 为空时整条第一跳关闭，行为与接入前完全一致——回滚开关就是它。
+    GEMINI_BASE_URL: Final[str] = (
+        (os.getenv("GEMINI_BASE_URL") or "").strip()
+        or "https://generativelanguage.googleapis.com/v1beta/openai"
+    ).rstrip("/")
+    # 实测：带 think 的思考型 id 在小 max_tokens 下会烧光预算、返回空 content，
+    # 所以模型名以「普通对话能稳定用住」为准。
+    GEMINI_MODEL: Final[str] = (
+        os.getenv("GEMINI_MODEL") or "gemini-4-helium"
+    ).strip()
+    # 主对话是「要发给群里的字」，思考开、档位低：low 比 high 更快也更像人在说话。
+    GEMINI_EFFORT: Final[str] = (
+        os.getenv("GEMINI_EFFORT") or "low"
+    ).strip().lower()
+
     # ── AI provider ───────────────────────────────────
     # 调用层可切两个后端：deepseek（默认，OpenAI 兼容 HTTP）和 antigravity
     # （Google Antigravity SDK，本地 localharness 子进程）。默认不切，便于灰度

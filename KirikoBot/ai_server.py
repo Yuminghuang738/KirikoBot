@@ -13,21 +13,24 @@ from requests.adapters import HTTPAdapter, Retry
 import ai_capabilities
 import ai_metrics
 import antigravity_provider
+import gemini_provider
 from config import Config
 
 logger = logging.getLogger(__name__)
 
 
-def _thinking_extra(thinking: bool) -> dict[str, Any]:
-    """厂商私有的 `thinking` 字段：对方声明支持才下发。
+def _thinking_extra(thinking: bool, effort: str | None = None) -> dict[str, Any]:
+    """网关这条路的「要不要思考」。拼装逻辑只有一份，在能力层。
 
-    DeepSeek 需要它——quick_chat 的注释记着，漏传会默认成 `high` effort，
-    vision / judge 这些本该关掉思考的调用会静默变贵；严格的 OpenAI 实现收到
-    这个字段会 400。所以按能力开关，不按厂商名。
+    DeepSeek 需要 `thinking:{type}`——quick_chat 的注释记着，漏传会默认成
+    `high` effort，vision / judge 这些本该关掉思考的调用会静默变贵；严格的
+    OpenAI 实现收到这个字段会 400。所以按能力开关，不按厂商名。
     """
-    if not ai_capabilities.current().supports_thinking_toggle:
-        return {}
-    return {"thinking": {"type": "enabled" if thinking else "disabled"}}
+    return ai_capabilities.thinking_extra(
+        ai_capabilities.current(),
+        thinking=thinking,
+        effort=effort or Config.AI_REASONING_EFFORT,
+    )
 
 
 def quick_chat(
@@ -166,6 +169,13 @@ class AiServer:
         self.provider_self_contained: bool = False
         self.last_usage: dict[str, Any] = {}
 
+        # 这一轮打了几次 Gemini。上限是 1（免费档 5 次/分钟），所以它同时是
+        # 计数器和不变量：`gemini_provider.request` 只在 0 时允许发。
+        self.gemini_calls: int = 0
+        # 这一轮的首跳实际落在哪：gemini / gateway。follow-up 靠它判断要不要
+        # 再发一次请求（首跳是 Gemini 且已经有 content 时，一次都不该多发）。
+        self.first_hop: str = "gateway"
+
     def _record(self, kind: str, started: float, data: dict[str, Any] | None = None,
                 success: bool = True, error: str = "") -> None:
         ai_metrics.record(
@@ -178,6 +188,9 @@ class AiServer:
     @staticmethod
     def _create_session() -> requests.Session:
         session = requests.Session()
+        # 代理只由 ai_proxy 按 host 显式决定：环境里残留的 HTTPS_PROXY 一律不认，
+        # 否则机器人抓用户发来的任意图片 URL 时会被一起送出境。
+        session.trust_env = False
         retry_strategy = Retry(
             total=Config.MAX_RETRIES,
             backoff_factor=1.0,
@@ -208,10 +221,22 @@ class AiServer:
         self.airesponse_tool_id = ""
         self.provider_tool_calls = []
         self.provider_self_contained = False
+        self.gemini_calls = 0
+        self.first_hop = "gateway"
 
         if antigravity_provider.available():
             self._antigravity_request()
             return
+
+        # 主对话第一跳：Gemini。每轮**恰好一次**（gemini_provider 里的计数器保证
+        # 这一点），失败也不在这里重试——免费档 5 次/分钟，一次多余的重试就会让
+        # 群聊卡死。失败时这一轮改用网关重发一次，用户不该看到报错。
+        if gemini_provider.available():
+            message, error = gemini_provider.request(self)
+            if not error:
+                self._accept_gemini(message)
+                return
+            logger.warning("provider_fallback=gemini→background error=%s", error)
 
         request_dict: dict[str, Any] = {
             "messages": [
@@ -220,7 +245,7 @@ class AiServer:
                 {"content": self.user_text, "role": "user"},
             ],
             "model": self.model_type,
-            **_thinking_extra(self.thinking_type == "enabled"),
+            **_thinking_extra(self.thinking_type == "enabled", self.reasoning_effort),
             "response_format": {"type": "text"},
             "max_tokens": 6000,
             "frequency_penalty": 0,
@@ -325,6 +350,20 @@ class AiServer:
             logger.exception("Failed to process markdown content")
             self.ai_text = raw_content
 
+    def _accept_gemini(self, message: dict[str, Any]) -> None:
+        """收下 Gemini 这一跳。content 和 tool_calls 是同一条响应里的两半。"""
+        self.first_hop = "gemini"
+        self.ai_message = message
+        # Gemini 不回 reasoning_content，也不接收回传：别把上一个后端留下的
+        # 思考链带进 history。
+        self.reasoning_content = ""
+        raw_content = message.get("content") or ""
+        try:
+            self.ai_text = self._format_for_qq(raw_content)
+        except Exception:
+            logger.exception("Failed to process markdown content")
+            self.ai_text = raw_content
+
     def _antigravity_request(self) -> None:
         """主对话走 SDK：Agent 内部完成工具循环，这里只收最终文本。"""
         started = time.perf_counter()
@@ -368,6 +407,13 @@ class AiServer:
         if antigravity_provider.available():
             # SDK 的 Agent 自己循环到最终答复，不需要第二条 follow-up。
             return
+        if self.first_hop == "gemini":
+            # 每轮 1 次 Gemini 是硬约束：模型已经把「要说的话」和 tool_calls
+            # 放在同一条响应里了，这里再问一次就是第二次请求。
+            if self.ai_text.strip():
+                return
+            # 只有「工具确实需要额外措辞、而响应里没有 content」才落到网关补一句。
+            logger.info("followup_provider=background gemini_content=empty")
         # Capture original message fields before resetting. reasoning_content MUST be
         # passed back to the API when thinking mode is enabled, or DeepSeek returns 400.
         original_content = self.ai_message.get("content", "")
@@ -394,7 +440,7 @@ class AiServer:
         request_dict: dict[str, Any] = {
             "messages": follow_up_messages,
             "model": self.model_type,
-            **_thinking_extra(self.thinking_type == "enabled"),
+            **_thinking_extra(self.thinking_type == "enabled", self.reasoning_effort),
             "max_tokens": 6000,
             "frequency_penalty": 0,
             "presence_penalty": 0,
