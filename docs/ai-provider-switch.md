@@ -111,12 +111,20 @@ deepseek」。`restart` 不会丢刚装的包（容器没重建），所以这�
 3. **调用记录带上了 provider**：
 
    ```bash
-   docker exec kirikobot sqlite3 /app/robot.db \
-     "SELECT provider, model, COUNT(*) FROM ai_calls
-      WHERE timestamp > datetime('now','localtime','-10 minutes') GROUP BY 1,2;"
+   docker exec kirikobot python3 -c "
+   import sqlite3
+   c = sqlite3.connect('/app/robot.db')
+   for row in c.execute('''select provider, model, count(*) from ai_calls
+                           where timestamp > datetime('now','localtime','-10 minutes')
+                           group by provider, model'''):
+       print(row)
+   "
    ```
 
    期望能看到 `antigravity` 行；如果全是 `deepseek` 或空，说明还在回落。
+   **容器里没有 `sqlite3` 可执行文件**（实测 `command -v sqlite3` 为空），
+   所以要走 `python3 -c` 的 sqlite3 模块（容器里是 3.46.1）。别照别的文档
+   写成 `docker exec kirikobot sqlite3 ...`，那样只会得到 `executable file not found`。
    注意列名是 `timestamp`（`ai_calls` 里没有 `created_at`），而且它存的是
    `localtime`，比较时也要带 `'localtime'`，否则会差一个时区、查出空结果。
    如果报 `no such column: provider`，说明这个库还没被新代码打开过（补列是
