@@ -4,13 +4,17 @@
 # 背景：服务器上 mihomo 的节点是 nodes.yaml 里的静态快照，节点到期/失效就断了，
 # 而 compose 的重启策略救不了「节点没了」。这个脚本把刷新变成一条可复现的命令。
 #
-# 流程：读 sub.url → 拉订阅 → （必要时）base64 解码 → subconverter 转 clash →
+# 流程：读 sub.url → 拉订阅（经 proxy 走代理）→ 把**原始内容**交给 subconverter →
 #       抽出 proxies: 段 → 原子替换 nodes.yaml → 重启 proxy 容器。
 #
-# 已知限制：当前订阅是 36 条 vless（含 xhttp 等新传输），这台机器上的
-# tindy2013/subconverter 快照解析结果为 0（"No nodes were found!"），所以脚本
-# 会因 MIN_NODES 保护而**拒绝覆盖**旧的 nodes.yaml——这是设计意图，不是故障。
-# 换一个能解析这些传输的转换器后，先用 --dry-run 确认节点数，再让它落盘。
+# ⚠️ subconverter 只吃原始订阅内容（base64 的 vmess/vless 列表）。先 base64 解码
+# 再喂会返回 400 "No nodes were found!"。实测：原始 10,976 B → 200 / 5 节点；
+# 解码后 8,231 B → 400。别"顺手先解一下"，这是一个反直觉的坑。
+#
+# 已知限制：当前订阅 36 条（31 vless + 4 vmess + 1 hysteria2），这台机器上的
+# subconverter 快照只解析出 5 条（4 vmess + 1 hysteria2）——31 条 vless（含
+# xhttp / reality）它不认。可用池就是这 5 条。MIN_NODES=3 合适，别调高：
+# 调高会让每次刷新都失败，宁可保留还能用的旧节点。
 #
 # 安全边界（硬编码）：
 #   * 订阅链接只从 $SUB_FILE 读，**不接受命令行参数、不打印、不进日志**
