@@ -171,14 +171,14 @@ class DatabaseManager:
                 # provider 只存**成功**的那个，没有这一列就分不清「本来就走
                 # deepseek」和「Gemini 挂了回落过来」。
                 # 这三列只做归属，不进 prompt——history 的每条 SQL 都显式列字段，
-                # 不许 SELECT *。ALTER TABLE ADD COLUMN 不幂等，而这段每次启动都跑，
-                # 报错只可能是「列已存在」，所以吞掉。
+                # 不许 SELECT *。
+                # 用 PRAGMA 探测再补列，不靠吞异常：老库（无这三列）、
+                # #117 后的库（已有 provider/model）、半迁移库都能跑，重复执行安全。
+                existing_cols = {row[1] for row in connect.execute("PRAGMA table_info(history)")}
                 for col in ("provider", "model", "fallback"):
-                    try:
+                    if col not in existing_cols:
                         connect.execute(
                             f"ALTER TABLE history ADD COLUMN {col} TEXT DEFAULT ''")
-                    except sqlite3.OperationalError:
-                        pass  # Column already exists
                 connect.execute(
                     """CREATE TABLE IF NOT EXISTS tarot_history(
                         id        INTEGER PRIMARY KEY AUTOINCREMENT,
