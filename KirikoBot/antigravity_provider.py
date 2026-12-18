@@ -127,14 +127,11 @@ def available() -> bool:
 
 _SDK_CACHE: dict[str, Any] | None = None
 _SDK_LOADED = False
+_SDK_LAST_TRY = 0.0
 
 
-def _load_sdk() -> dict[str, Any] | None:
-    """惰性导入 SDK；未安装返回 None（调用方降级）。测试可 monkeypatch。"""
-    global _SDK_CACHE, _SDK_LOADED
-    if _SDK_LOADED:
-        return _SDK_CACHE
-    _SDK_LOADED = True
+def _import_sdk() -> dict[str, Any] | None:
+    """真正导入 SDK；没装/依赖缺失返回 None。拆出来是为了让测试能替换。"""
     try:
         from google.antigravity import Agent, LocalAgentConfig
         from google.antigravity.tools.tool_runner import ToolWithSchema
@@ -151,9 +148,8 @@ def _load_sdk() -> dict[str, Any] | None:
         from google.antigravity.hooks import policy
     except Exception:  # ImportError / 依赖缺失
         logger.debug("antigravity SDK 不可用", exc_info=True)
-        _SDK_CACHE = None
         return None
-    _SDK_CACHE = {
+    return {
         "Agent": Agent,
         "LocalAgentConfig": LocalAgentConfig,
         "ToolWithSchema": ToolWithSchema,
@@ -167,6 +163,25 @@ def _load_sdk() -> dict[str, Any] | None:
         "ThinkingLevel": ThinkingLevel,
         "policy": policy,
     }
+
+
+def _load_sdk() -> dict[str, Any] | None:
+    """惰性导入 SDK；未安装返回 None（调用方降级）。测试可 monkeypatch。
+
+    失败结果**不再永久缓存**：以前一次失败就被钉死到进程结束，装好依赖也只能
+    重启才生效，日志还会一直说「未安装」。现在隔 `ANTIGRAVITY_SDK_RETRY` 秒
+    允许重试一次，装完包最多等一个 TTL 就自己切过去（同时不会每条消息都试）。
+    """
+    global _SDK_CACHE, _SDK_LOADED, _SDK_LAST_TRY
+    if _SDK_LOADED and _SDK_CACHE is not None:
+        return _SDK_CACHE
+    now = time.monotonic()
+    retry_after = float(getattr(Config, "ANTIGRAVITY_SDK_RETRY", 60.0) or 0.0)
+    if _SDK_LOADED and (now - _SDK_LAST_TRY) < retry_after:
+        return None
+    _SDK_LOADED = True
+    _SDK_LAST_TRY = now
+    _SDK_CACHE = _import_sdk()
     return _SDK_CACHE
 
 
