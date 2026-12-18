@@ -1,6 +1,6 @@
 """Regression tests for "the bot answers my previous message as well".
 
-Root cause: a turn whose reply came from a self-contained tool (web_search,
+Root cause: a turn whose reply came from a self-contained tool (tarot,
 tarot, hitokoto…) left `ai_text` empty, and `save_turn` stored only the user
 half. That lone row sat in the context as a question nobody had answered, so
 the next request carried two consecutive user turns and the model answered
@@ -27,7 +27,7 @@ def _unstamped(history):
         for h in history
     ]
 
-TOOL_CHAIN = '[{"name": "web_search", "arguments": "{\\"query\\": \\"x\\"}"}]'
+TOOL_CHAIN = '[{"name": "tarot", "arguments": "{}"}]'
 
 
 class TestSaveTurn:
@@ -48,7 +48,7 @@ class TestSaveTurn:
         assert load_history(db, "u1", "g1") == []
 
     def test_a_tool_reply_closes_the_turn_even_without_text(self, db):
-        """web_search sends its own message, so the turn IS answered."""
+        """tarot sends its own message, so the turn IS answered."""
         save_turn(db, "u1", "g1", "Sgt Pepper 封面有谁", "",
                   reasoning="查一下", tool_chain=TOOL_CHAIN, handled=True)
         history = load_history(db, "u1", "g1")
@@ -62,7 +62,7 @@ class TestSaveTurn:
         row = db.fetch_data(
             "SELECT tool_calls, reasoning FROM history WHERE role='assistant'"
         )[0]
-        assert "web_search" in row[0]
+        assert "tarot" in row[0]
         assert row[1] == ""
 
     def test_reasoning_is_stored_with_the_reply(self, db):
@@ -173,13 +173,13 @@ class TestLoadHistory:
 class TestTheReportedScenario:
     """End to end: the exact sequence that produced the complaint."""
 
-    def test_asking_after_a_web_search_turn_does_not_re_ask_it(self, db):
-        # 1. The user asks something that the bot answers with web_search.
+    def test_asking_after_a_self_contained_turn_does_not_re_ask_it(self, db):
+        # 1. The user asks something that the bot answers with tarot.
         #    Nothing was typed by the model, so before the fix this stored a
         #    lone user row.
         save_turn(db, "u1", "g1",
                   "Sgt. Pepper 这张专辑的专辑图里包含了哪些人", "",
-                  tool_chain='[{"name": "web_search", "arguments": "{}"}]',
+                  tool_chain='[{"name": "tarot", "arguments": "{}"}]',
                   handled=True)
 
         # 2. Ten hours later they send a new, unrelated message.

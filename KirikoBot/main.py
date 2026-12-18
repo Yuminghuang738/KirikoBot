@@ -18,13 +18,13 @@ from flask import Flask, Response, jsonify, render_template, request, send_from_
 from ai_server import AiServer
 from ai_tools import (
     Tarot, Tarot_History,
-    WebSearchTool, StickerTool,
+    StickerTool,
     AtMemberTool, ReminderTool, TimeTool,
     BalanceTool, MusicTool,
     ListRemindersTool, DeleteReminderTool,
     AffectionTool, AffectionLeaderboardTool,
     RecallMessageTool, GroupStatsTool, ReadContextTool,
-    ExplainSelfTool, VoiceTool, DshAgentTool, SendFileTool,
+    ExplainSelfTool, DshAgentTool, SendFileTool,
 )
 from affection_service import AffectionService
 from balance_service import BalanceService
@@ -64,7 +64,6 @@ from robot_server import RobotServer, is_sensitive_file
 from rate_limiter import RateLimiter
 from scheduler import BotScheduler
 from sticker_collector import StickerCollector, STICKER_DIR, STICKER_CATEGORIES
-from web_search import WebSearch
 
 
 def _setup_logging() -> None:
@@ -137,8 +136,6 @@ tools_def = AiTools()
 
 tarot = Tarot(db, pkg)
 tarot_history = Tarot_History(db, pkg)
-web_search = WebSearch()
-web_search_tool = WebSearchTool(web_search, pkg)
 sticker_tool = StickerTool(pkg)
 at_member_tool = AtMemberTool(pkg, db, llbot)
 reminder_tool = ReminderTool(db, pkg)
@@ -163,7 +160,6 @@ recall_tool = RecallMessageTool(db, llbot)
 group_stats_tool = GroupStatsTool(db, pkg)
 read_context_tool = ReadContextTool(db, pkg)
 explain_self_tool = ExplainSelfTool(db, pkg)
-voice_tool = VoiceTool(db, pkg, llbot)
 dsh_agent_tool = DshAgentTool(db)
 send_file_tool = SendFileTool(db)
 
@@ -197,7 +193,6 @@ _start_time = time.time()
 # ── Tool routing ────────────────────────────────────────
 ROUTES = {
     "tarot": tarot.tarot_call, "tarot_history": tarot_history.tarot_history_call,
-    "web_search": web_search_tool.web_search_call,
     "sticker": sticker_tool.sticker_call,
     "at_member": at_member_tool.at_member_call, "set_reminder": reminder_tool.set_reminder_call,
     "list_reminders": list_reminders_tool.list_reminders_call,
@@ -211,22 +206,19 @@ ROUTES = {
     "group_stats": group_stats_tool.group_stats_call,
     "read_context": read_context_tool.read_context_call,
     "explain_self": explain_self_tool.explain_self_call,
-    "send_voice": voice_tool.voice_call,
     "dsh_agent": dsh_agent_tool.dsh_agent_call,
     "send_file": send_file_tool.send_file_call,
 }
 
 # Self-contained tools format and send their own reply — no AI follow-up needed
 SELF_CONTAINED_TOOLS = {
-    "tarot", "sticker", "web_search", "at_member",
+    "tarot", "sticker", "at_member",
     "tarot_history", "music_search",
     # 这几个是纯数据类回答（统计/余额/好感度），直接发原文比让模型复述更准
     "group_stats", "check_balance", "check_affection", "affection_leaderboard",
     # explain_self sends the raw debug dump itself; a follow-up turn would only
     # add the model's paraphrase on top of the text we want verbatim.
     "explain_self",
-    # send_voice *is* the reply; a follow-up would add a typed duplicate.
-    "send_voice",
     # dsh_agent autonomously executes deep agent tasks and sends its own reply
     "dsh_agent",
     # send_file uploads the file directly via OneBot API
