@@ -25,6 +25,11 @@ docker exec kirikobot pip install google-antigravity==0.1.24
 docker exec kirikobot python -c "import google.antigravity; print('sdk ok')"
 ```
 
+⚠️ 这样装是**临时的**：`docker compose restart` 能活（容器没重建），但任何一次
+`docker compose up -d --force-recreate` 或重建镜像都会把它丢掉。所以**每次重建
+容器之后都要重装一遍**，否则开关开着、日志报「未安装 google-antigravity」、
+静默回落 deepseek。想一劳永逸就把它加进 Dockerfile（当前刻意不加，见第 1 节）。
+
 版本必须写死。SDK 还在演进，`type` 字段一变，`ToolWithSchema` / `CapabilitiesConfig`
 的行为就会跟着变，所以切之前先跑冒烟：
 
@@ -35,7 +40,15 @@ python3 -m pytest tests/test_antigravity_sdk_smoke.py -q
 
 ## 3. 环境变量
 
-改 `/root/kirikobot/.env`，改完 `docker compose restart my-robot`。
+改 `/root/kirikobot/KirikoBot/.env`（compose 的 `env_file` 指向 `./KirikoBot/.env`，
+根目录那份 `.env` 没人读）。改完必须**重建容器**，`restart` 不会重读 `env_file`：
+
+```bash
+docker compose up -d --force-recreate my-robot
+docker exec kirikobot pip install google-antigravity==0.1.24   # 重建后要重装
+```
+
+用 `restart` 的后果是：开关和回滚都静默不生效，容器还是按旧环境变量在跑。
 
 | 变量 | 默认 | 作用 |
 |---|---|---|
@@ -68,7 +81,7 @@ python3 -m pytest tests/test_antigravity_sdk_smoke.py -q
 
    ```bash
    docker logs kirikobot --since 2m | grep "AI provider"
-   # 期望：AI provider: antigravity（AI_PROVIDER=antigravity，model=gemini-4-hydrogen）
+   # 期望：AI provider: antigravity（model=gemini-4-hydrogen）
    ```
 
 2. **一条真实消息能回**：在 QQ 里 @ 一次，回复正常且延迟可接受（首轮要等
@@ -101,9 +114,9 @@ python3 -m pytest tests/test_antigravity_sdk_smoke.py -q
 改一行、重启：
 
 ```bash
-sed -i 's/^AI_PROVIDER=.*/AI_PROVIDER=deepseek/' /root/kirikobot/.env
-docker compose restart my-robot
-docker logs kirikobot --since 1m | grep "AI provider"   # 期望: AI provider: deepseek
+sed -i 's/^AI_PROVIDER=.*/AI_PROVIDER=deepseek/' /root/kirikobot/KirikoBot/.env
+docker compose up -d --force-recreate my-robot            # restart 不重读 env_file
+docker logs kirikobot --since 1m | grep "AI provider"     # 期望: AI provider: deepseek
 ```
 
 SDK 不用卸载，留着不影响 `deepseek` 路径（`available()` 为 False 就不会导入它）。
