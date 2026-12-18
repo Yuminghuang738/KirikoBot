@@ -521,3 +521,52 @@ class TestGuards:
         assert ag.provider_label() == "deepseek"
         monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek", raising=False)
         assert ag.provider_label() == "deepseek"
+
+
+# ── 结构性兜底：provider 异常不能穿透业务层 ─────────────
+
+
+class TestStructuralFallbacks:
+    def test_bad_config_is_reported_not_raised(self, monkeypatch):
+        """pydantic / mime / 参数校验出错时，业务层只能看到错误文案。"""
+        monkeypatch.setattr(
+            ag, "_build_config",
+            lambda *a, **k: (_ for _ in ()).throw(ValueError("bad mime")),
+        )
+        text, usage, error = ag.run(system_text="s", prompt="u")
+        assert text == "" and usage == {}
+        assert "bad mime" in error
+
+    def test_chat_swallows_provider_exception(self, monkeypatch):
+        monkeypatch.setattr(
+            ag, "_make_tool_wrappers",
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError("wrapper boom")),
+        )
+        server = AiServer("系统", "问题", tools=[])
+        server.ai_request()
+        assert "暂时不可用" in server.ai_text
+
+    def test_ai_server_wraps_provider_chat_exception(self, monkeypatch):
+        def boom(server):
+            raise RuntimeError("unexpected")
+
+        monkeypatch.setattr(ag, "chat", boom)
+        server = AiServer("系统", "问题", tools=[])
+        server.ai_request()
+        assert "暂时不可用" in server.ai_text
+        assert server.provider_tool_calls == []
+
+    def test_lock_timeout_degrades(self, monkeypatch):
+        monkeypatch.setattr(Config, "ANTIGRAVITY_LOCK_WAIT", 1, raising=False)
+        ag._AGENT_LOCK.acquire()
+        try:
+            text, _, error = ag.run(system_text="s", prompt="u")
+        finally:
+            ag._AGENT_LOCK.release()
+        assert text == "" and "正忙" in error
+
+    def test_app_data_dir_is_pinned(self):
+        sdk = _fake_sdk()
+        cfg = ag._build_config(sdk, system_text="s", tools=[], thinking=False)
+        assert cfg.kwargs["app_data_dir"] == ag._APP_DATA_DIR
+        assert ag._APP_DATA_DIR.startswith("/tmp/") or "kiriko_ag_app" in ag._APP_DATA_DIR
