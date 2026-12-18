@@ -42,7 +42,6 @@
 | history 聊天回看 | `GET /api/groups/{id}/messages`、`GET /api/groups/{id}/threads` |
 | ai AI 用量 | `GET /api/ai/metrics` |
 | settings 群设置 | `GET /api/settings/groups`、`GET/PATCH/DELETE /api/settings/{scope}/{id}`、`GET /api/rate-limits`、`POST /api/rate-limits/{gid}` |
-| dsh 超级大脑 | `GET /api/dsh/status`、`GET /api/dsh/plugins`、`GET /api/dsh/tasks` |
 | llbot 连接状态 | `GET /llbot-api`、`GET /llbot-api/{sub}`（login-info / dashboard/stats / device-info / quick-login-list / login-qrcode）、`GET /llbot-api/logs/stream`（SSE） |
 | webqq WebQQ | iframe 直载 `llbot_public_url`，不走接口 |
 | 全局状态条 | `GET /status`、`GET /api/balance`、`GET /llbot-api` |
@@ -116,8 +115,8 @@
 - `GET /api/dsh/status`：运行时状态。`sessions` 是 `[{target, session_id}]`；`web_ui` 固定 `"native"`，表示面板用同源页而不是 iframe。
 - `GET /api/dsh/tasks`：`status` / `session` / `limit`（1–100）筛选；`tasks` 倒序。`stats` 固定看最近 100 条终态任务，`p50_ms` / `p90_ms` / `success_rate` / `reject_rate` / `recovery_rate` 没有样本时为 `null`。`arguments` / `result` 各最多 500 字。
 - `GET /api/dsh/plugins`：读取 `~/.dsh/profiles/headless` 的 `package.json` / `dsh.profile`，读不到就返回空数组 / 空对象，不报错。
-- `POST /api/dsh/execute`：Web 控制台手动委派。当前 `app.js` **没有调用**（面板只有状态、插件、任务三块）。
-- 这三个 GET 接口属于 R20 待移除范围：Ren 删后端、Yui 同窗口删前端，契约里同步删除对应条目。
+- `POST /api/dsh/execute`：Web 控制台手动委派。面板**从来没有调用**（R20 后连超级大脑页本身也没了）。
+- **R20 进度（2026-12-19）**：前端这一半已完成——导航入口、任务面板、三块卡片和 `app.js` 里全部 DSH 调用都删了，所以本节三条 GET 现在**没有面板消费者**（机读块 `panel: false`）。接口本身仍在服务端跑（Ren 的后端 PR 再删路由），契约继续登记它们；等后端删掉后，本节和机读块这四条一起移除。
 
 ### 4.9 LLBot 同源桥
 
@@ -346,23 +345,23 @@
       "required": {"ok": "bool"}, "errors": {"500": "重置失败"}
     },
     {
-      "id": "dsh_status", "method": "GET", "path": "/api/dsh/status", "panel": true,
-      "consumer": "app.js:dshHTML", "probe": true,
+      "id": "dsh_status", "method": "GET", "path": "/api/dsh/status", "panel": false,
+      "consumer": "暂无面板调用（R20 前端已移除，后端待删）", "probe": true,
       "required": {"available": "bool", "dsh_bin": "str", "version": "str", "workspace": "str", "patch_file": "str", "timeout": "int", "max_concurrency": "int", "sessions": "list", "web_ui": "str"}
     },
     {
-      "id": "dsh_tasks", "method": "GET", "path": "/api/dsh/tasks", "panel": true,
-      "consumer": "app.js:loadDshTasks", "probe": true,
+      "id": "dsh_tasks", "method": "GET", "path": "/api/dsh/tasks", "panel": false,
+      "consumer": "暂无面板调用（R20 前端已移除，后端待删）", "probe": true,
       "required": {"tasks": "list", "stats": "dict", "statuses": "list", "sessions": "list", "filters": "dict", "tasks[].id": "int", "tasks[].timestamp": "str", "tasks[].status": "str", "tasks[].duration_ms": "int", "tasks[].session_key": "str", "tasks[].session_recovered": "int", "tasks[].queue_wait_ms": "int", "tasks[].error": "str", "tasks[].arguments": "str", "tasks[].result": "str", "stats.n": "int", "stats.p50_ms": "int|null", "stats.p90_ms": "int|null", "stats.success_rate": "num|null", "stats.rejected": "int", "stats.reject_rate": "num|null", "stats.window": "int", "stats.session_tasks": "int", "stats.recovery_rate": "num|null", "filters.status": "str", "filters.session": "str", "filters.limit": "int"}
     },
     {
-      "id": "dsh_plugins", "method": "GET", "path": "/api/dsh/plugins", "panel": true,
-      "consumer": "app.js:dshHTML", "probe": true,
+      "id": "dsh_plugins", "method": "GET", "path": "/api/dsh/plugins", "panel": false,
+      "consumer": "暂无面板调用（R20 前端已移除，后端待删）", "probe": true,
       "required": {"bundles": "list", "dependencies": "dict", "profile_dir": "str"}
     },
     {
       "id": "dsh_execute", "method": "POST", "path": "/api/dsh/execute", "panel": false,
-      "consumer": "暂无面板调用", "probe": false,
+      "consumer": "暂无面板调用（R20 前端已移除，后端待删）", "probe": false,
       "required": {"ok": "bool", "task": "str", "session_key": "str", "timeout": "int", "status": "str", "result": "str"}, "errors": {"400": "任务内容为空"}
     },
     {
@@ -444,6 +443,7 @@
 | `POST /api/scheduler/morning` | **后端没有这条路由**（全仓库无 `morning` 处理函数），总览页「🌅 手动早安」按钮点下去 404，被 `catch` 成「请求失败」。 | **已收敛（2026-12-18）**：删掉按钮和 `schedAction()`。早安推送功能早已整体移除，契约不登记不存在的路由。 |
 | `/api/scheduler` 的 `next_morning` | `app.js` 原读 `sch.next_morning` 显示「下次早安」，后端从未返回该字段，永远显示 `—`。 | **已收敛（2026-12-18）**：总览「定时任务」卡片删掉「下次早安」一行，只显示后端真实返回的三个字段。 |
 | `/api/ai/metrics` 的 `cost_usd` | 字段本身是真的，但口径只对 DeepSeek 有效，价格表已删，Ren 将随后端 PR 移除。 | **前端已容错（2026-12-18）**：`cost_usd` 不是有限数值就隐藏成本卡片与成本列，token/延迟不受影响；契约里降级为 `optional`。后端删字段不需要前端跟着改，删失败回滚也不需要前端跟着回滚。 |
+| `/api/dsh/*` 四条 | R20 只做了前端：面板入口、任务面板与调用都没了，接口仍在服务端返回数据。 | **前端已移除（2026-12-19）**：契约保留四条、改标 `panel: false`；Ren 的后端 PR 删路由后，再把这四条从契约里整条删掉。 |
 
 以后若出现新的两边不一致：先在这一节登记（方法、路径、证据、以哪边为准），测试会把「已知漂移」钉住；后端补上路由或前端删掉调用后，测试会提示更新本契约，不允许静默漂移。
 
@@ -460,7 +460,7 @@
 | `DELETE /api/stickers/organize` | 批量分类没有取消按钮。 | 可接取消按钮。 |
 | `GET /api/groups/{id}/days` | 日期选择器用原生 `<input type="date">`，没拉「有消息的日期」。 | 可接成下拉日期，避免选到空日期。 |
 | `DELETE /api/rate-limits/{gid}` | 群设置页没有「重置限流」按钮。 | 可接，和功能开关的重置按钮并排。 |
-| `POST /api/dsh/execute` | 超级大脑页只有状态 / 插件 / 任务三块，没有手动执行表单。 | 随 R20 一起删。 |
+| `POST /api/dsh/execute` | 面板从来没有手动执行表单；R20 前端已把超级大脑页整个删掉。 | 随 R20 后端的路由删除一起删。 |
 | `GET /healthz` | 容器健康检查用，不是面板数据。 | 保留。 |
 | `GET /download/{filename}` | 给群友下载生成产物，绕过 QQ 文件风控。 | 保留。 |
 
