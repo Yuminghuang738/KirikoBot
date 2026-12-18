@@ -75,9 +75,16 @@ services:
       - TZ=Asia/Shanghai
       - PYTHONUNBUFFERED=1
       - PYTHONDONTWRITEBYTECODE=1
-      # 这里**不设**全局 HTTPS_PROXY/NO_PROXY：机器人处理的是运行时才知道的
-      # URL（群里发来的图片可能来自任何 CDN），静态白名单原理上追不上。
-      # Google 调用由调用层显式传 proxies= 走内网 proxy 服务，其余一律直连。
+      # 【临时方案】调用层显式传 proxies= 这件事**还没实现**（全仓库 `proxies=`
+      # 零命中，config.py / ai_server.py 里没有 PROXY 字样）。所以这里先保留全局
+      # 代理 env：否则谁按本文件重建容器，Google 调用会静默失效，而 DeepSeek 因为
+      # 在 NO_PROXY 里看起来一切正常，症状是「只有某些功能不通」。
+      # 只让需要出境的域走代理：DeepSeek / QQ 侧 / 网易云 / 内部服务必须直连，
+      # 否则多一跳延迟，QQ 侧还可能因为代理出口在境外被判异地。
+      # 调用层实现后删除这三行，改成「代理由调用层显式启用」。
+      - HTTPS_PROXY=http://proxy:7890
+      - HTTP_PROXY=http://proxy:7890
+      - NO_PROXY=api.deepseek.com,api.qq.com,.qq.com,multimedia.nt.qq.com.cn,music.163.com,.music.126.net,llbot,localhost,127.0.0.1,kirikobot,proxy
     healthcheck:
       # /healthz is exempt from dashboard auth. "/" now returns 401 without
       # credentials, which would mark the container unhealthy.
