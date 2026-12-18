@@ -384,7 +384,10 @@ class AiServer:
             self.ai_text = raw_content
         # 归属：这一轮是 Gemini 答的。不写的话记账读到的是 `model_type`（网关
         # 模型），面板会把 Gemini 的回复标成 DS-4.1——正好违反用户的要求。
-        self.model_type = Config.GEMINI_MODEL
+        #
+        # `model_type` 不动：它只管**发出去的请求**用哪个模型。后台补话那条路
+        # 打的是网关，要是这里把它换成 Gemini 的模型名，工具轮补话就会拿一个
+        # 网关没有的模型去请求（400/404，用户这一轮收不到回复，日志还正常）。
         self.answered_provider = "gemini"
         self.answered_model = Config.GEMINI_MODEL
 
@@ -473,6 +476,8 @@ class AiServer:
 
         request_dict: dict[str, Any] = {
             "messages": follow_up_messages,
+            # 发送模型：这条路打的是后台网关，永远是网关那一档。主对话是 Gemini
+            # 时 `answered_model` 才是 Gemini，别把两个语义混回一个字段。
             "model": self.model_type,
             **ai_capabilities.reasoning_param(
                 self.thinking_type == "enabled", effort=self.reasoning_effort,

@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 
 import pytest
@@ -174,6 +175,10 @@ def test_tool_turn_without_text_asks_the_background_once(
     assert recorder.count(GEMINI_HOST) == 1     # 没有第二次 Gemini
     assert len(gateway.calls) == 1
     assert gateway.calls[0][0] == Config.AI_BASE_URL
+    # 补话打的是网关，模型名也必须是网关的——Gemini 成功那轮要是把 model_type
+    # 也换了，这里会拿网关没有的模型名去请求（400/404，用户这一轮没回复）
+    body = json.loads(gateway.calls[0][1]["data"])
+    assert body["model"] == Config.AI_MODEL
     assert server.ai_text == "成都今天晴，26 度"
     assert "followup_provider=background" in caplog.text
 
@@ -351,8 +356,8 @@ def test_gemini_success_records_gemini_as_the_answerer(
 
     assert (server.answered_provider, server.answered_model) == (
         "gemini", Config.GEMINI_MODEL)
-    # 记账侧回落到 `model_type` 时也不能拿到网关模型名
-    assert server.model_type == Config.GEMINI_MODEL
+    # `model_type` 只管发出去的请求（后台补话打网关），记账不能借它
+    assert server.model_type == Config.AI_MODEL
     assert server.answered_fallback == ""
 
 
