@@ -94,6 +94,7 @@ KNOWN: dict[str, Capabilities] = {
     "deepseek": DEEPSEEK,
     "antigravity": ANTIGRAVITY,
     "openai": OPENAI_COMPAT,
+    "gemini": GEMINI,
 }
 
 
@@ -122,11 +123,32 @@ def active_provider_name() -> str:
     1. antigravity 是 SDK 路径，SDK 缺失/没 key 时请求回落到 HTTP 那条路；
     2. 没注册的名字一律按 deepseek 处理（和 ai_server 的回落一致）。
     """
+    if gemini_active():
+        return "gemini"
     if antigravity_provider.enabled():
         # 开关开着但 SDK/key 缺失 → 请求实际走 HTTP，能力必须按 deepseek 算
         return "antigravity" if antigravity_provider.available() else "deepseek"
     name = str(getattr(Config, "AI_PROVIDER", "") or "deepseek").strip().lower()
+    # 选了 gemini 却没有 key：第一跳整条关掉、请求实际打网关，能力跟着实际落点。
+    if name == "gemini":
+        return "deepseek"
     return name if name in KNOWN else "deepseek"
+
+
+def background_caps() -> Capabilities:
+    """`AI_BASE_URL` 那条路的能力：判官 / 画像 / 记忆 / 摘要 / 回落措辞。
+
+    它们跑在网关上的 deepseek 模型上，**和主对话是哪家无关**。拿主对话的能力集
+    去拼这里的请求，会静默丢掉 `thinking: {"type": "disabled"}`——判官、画像这些
+    本该关掉思考的调用会落到服务端默认档，每次白烧 70+ 思考 token，没人报错。
+
+    行为必须和切换前完全一致：`AI_PROVIDER=gemini` 只决定主对话。
+    """
+    name = str(getattr(Config, "AI_PROVIDER", "") or "deepseek").strip().lower()
+    if name == "gemini":
+        return DEEPSEEK
+    # antigravity 开关开着但 SDK/key 缺失时，请求实际走的是 HTTP，能力按那个算。
+    return for_provider(active_provider_name())
 
 
 def current() -> Capabilities:

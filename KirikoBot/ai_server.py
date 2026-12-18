@@ -12,6 +12,7 @@ from requests.adapters import HTTPAdapter, Retry
 
 import ai_capabilities
 import ai_metrics
+import ai_proxy
 import antigravity_provider
 import gemini_provider
 from config import Config
@@ -80,7 +81,8 @@ def quick_chat(
     payload: dict[str, Any] = {
         "messages": messages,
         "model": model or Config.AI_MODEL,
-        **ai_capabilities.reasoning_param(thinking),
+        **ai_capabilities.reasoning_param(
+            thinking, caps=ai_capabilities.background_caps()),
         "max_tokens": max_tokens,
         "temperature": temperature,
         "stream": False,
@@ -103,7 +105,7 @@ def quick_chat(
         data = resp.json()
         ai_metrics.record(
             source=source, kind="quick", model=payload["model"],
-            provider=ai_capabilities.current().name,
+            provider=ai_capabilities.background_caps().name,
             latency_ms=(time.perf_counter() - started) * 1000,
             usage=data, success=True,
         )
@@ -111,14 +113,14 @@ def quick_chat(
     except requests.RequestException as exc:
         logger.info("quick_chat: API unavailable")
         ai_metrics.record(source=source, kind="quick", model=payload["model"],
-                          provider=ai_capabilities.current().name,
+                          provider=ai_capabilities.background_caps().name,
                           latency_ms=(time.perf_counter() - started) * 1000,
                           success=False, error=f"{type(exc).__name__}: {exc}")
         return None
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         logger.exception("quick_chat: unexpected response shape")
         ai_metrics.record(source=source, kind="quick", model=payload["model"],
-                          provider=ai_capabilities.current().name,
+                          provider=ai_capabilities.background_caps().name,
                           latency_ms=(time.perf_counter() - started) * 1000,
                           success=False, error=f"{type(exc).__name__}: {exc}")
         return None
@@ -244,7 +246,8 @@ class AiServer:
             ],
             "model": self.model_type,
             **ai_capabilities.reasoning_param(
-                self.thinking_type == "enabled", effort=self.reasoning_effort),
+                self.thinking_type == "enabled", effort=self.reasoning_effort,
+                caps=ai_capabilities.background_caps()),
             "response_format": {"type": "text"},
             "max_tokens": 6000,
             "frequency_penalty": 0,
@@ -259,7 +262,11 @@ class AiServer:
         }
         # 后端不声明工具能力时连 schema 都不发：沙箱型后端会直接拒掉带 tools
         # 的请求，而发了却用不了等于让模型调一个注定失败的工具。
-        if ai_capabilities.current().supports_tools and self.tools:
+        gateway_caps = (
+            ai_capabilities.background_caps() if ai_capabilities.gemini_active()
+            else ai_capabilities.current()
+        )
+        if gateway_caps.supports_tools and self.tools:
             request_dict["tools"] = self.tools
             request_dict["tool_choice"] = "auto"
 
@@ -431,7 +438,7 @@ class AiServer:
         # Build messages: system + history + user + assistant(tool_calls) + tool_results
         assistant_msg: dict[str, Any] = {"role": "assistant", "tool_calls": original_tool_calls}
         # 严格厂商收到私有字段会 400：只有对方声明支持才回传。
-        if original_reasoning and ai_capabilities.current().supports_reasoning_passthrough:
+        if original_reasoning and ai_capabilities.background_caps().supports_reasoning_passthrough:
             assistant_msg["reasoning_content"] = original_reasoning
         if original_content:
             assistant_msg["content"] = original_content
@@ -448,7 +455,8 @@ class AiServer:
             "messages": follow_up_messages,
             "model": self.model_type,
             **ai_capabilities.reasoning_param(
-                self.thinking_type == "enabled", effort=self.reasoning_effort),
+                self.thinking_type == "enabled", effort=self.reasoning_effort,
+                caps=ai_capabilities.background_caps()),
             "max_tokens": 6000,
             "frequency_penalty": 0,
             "presence_penalty": 0,
@@ -514,13 +522,14 @@ class AiServer:
         import base64
         import os as _os
         import tempfile
-        import requests as _requests
 
         # Determine content: if it's a remote URL, try downloading first
         local_path = None
         if image_url_or_path.startswith(("http://", "https://")):
             try:
-                r = _requests.get(image_url_or_path, timeout=10, stream=True)
+                # 用户发来的图片 URL：直连、不读环境代理（ai_proxy.get 里
+                # session.trust_env = False），只有 Google 生成式接口才出境。
+                r = ai_proxy.get(image_url_or_path, timeout=10, stream=True)
                 r.raise_for_status()
                 ext = _os.path.splitext(image_url_or_path.split("?")[0])[1].lower() or ".png"
                 if ext not in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
@@ -587,7 +596,8 @@ class AiServer:
             "temperature": temperature,
             # Image understanding / sticker tagging needs no chain-of-thought;
             # leaving it on would silently run at the default `high` effort.
-            **ai_capabilities.reasoning_param(False),
+            **ai_capabilities.reasoning_param(
+                False, caps=ai_capabilities.background_caps()),
         }
 
         session = AiServer._create_session()
@@ -724,4 +734,11 @@ class AiServer:
         plain = re.sub(r"^\|.*\|$", lambda m: m.group().replace("|", " · "), plain, flags=re.MULTILINE)
         # Collapse excessive newlines
         plain = re.sub(r"\n{3,}", "\n\n", plain)
-        # Remove hori
+        # Remove horizontal rules
+        plain = re.sub(r"^[-*_]{3,}\s*$", "", plain, flags=re.MULTILINE)
+
+        # Truncate if still too long for QQ
+        if len(plain) > 2500:
+            plain = plain[:2400] + "\n\n...（内容过长已截断）"
+
+        return plain.strip()

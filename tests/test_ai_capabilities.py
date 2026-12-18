@@ -12,6 +12,7 @@ from __future__ import annotations
 import pytest
 
 import ai_capabilities
+import ai_proxy
 import ai_server
 import antigravity_provider
 from config import Config
@@ -91,7 +92,7 @@ def test_fallback_still_disables_reasoning(monkeypatch):
         seen["payload"] = kwargs["json"]
         return _Resp()
 
-    monkeypatch.setattr(ai_server.requests, "post", fake_post)
+    monkeypatch.setattr(ai_proxy, "post", fake_post)
     monkeypatch.setattr(ai_server.ai_metrics, "record", lambda **kw: None)
 
     assert ai_server.quick_chat("sys", "user", thinking=True) == "ok"
@@ -347,7 +348,7 @@ def test_unknown_provider_never_receives_a_vendor_private_thinking_field(monkeyp
         seen["payload"] = kwargs["json"]
         return _Resp()
 
-    monkeypatch.setattr(ai_server.requests, "post", fake_post)
+    monkeypatch.setattr(ai_proxy, "post", fake_post)
     ai_server.quick_chat("sys", "user", thinking=False)
 
     assert "thinking" not in seen["payload"]
@@ -470,3 +471,77 @@ def test_balance_visibility_still_follows_the_provider(monkeypatch):
 
     assert ai_capabilities.tool_allowed("web_search") is True
     assert ai_capabilities.tool_allowed("check_balance") is False
+
+
+# ── 主对话切 Gemini 之后：主对话问 GEMINI，后台仍按网关算 ──────────
+
+def _gemini_on(monkeypatch, *, key: str = "g-key") -> None:
+    monkeypatch.setattr(Config, "AI_PROVIDER", "gemini")
+    monkeypatch.setattr(Config, "GEMINI_API_KEY", key)
+
+
+def test_gemini_is_the_current_tier_when_switched_on(monkeypatch):
+    """AI_PROVIDER=gemini 时 current() 必须真的返回 GEMINI。
+
+    这条是「声明了但没人问」的回归测试：GEMINI 之前不在 KNOWN 里，current()
+    永远解析成 deepseek，能力声明是死代码。
+    """
+    _gemini_on(monkeypatch)
+    caps = ai_capabilities.current()
+    assert caps.name == "gemini"
+    assert caps.supports_balance is False
+
+
+def test_gemini_without_a_key_resolves_to_the_gateway(monkeypatch):
+    """选了 gemini 却没有 key：请求实际打网关，能力必须跟着实际落点。"""
+    _gemini_on(monkeypatch, key="")
+    assert ai_capabilities.current().name == "deepseek"
+
+
+def test_balance_tool_is_hidden_while_gemini_drives_the_chat(monkeypatch):
+    """主对话在 Gemini 上时，余额工具不能下发——余额接口是 DeepSeek 的。"""
+    _gemini_on(monkeypatch)
+    tools = [
+        {"function": {"name": "check_balance"}},
+        {"function": {"name": "get_weather"}},
+    ]
+    names = [t["function"]["name"] for t in ai_capabilities.filter_tools(tools)]
+    assert "check_balance" not in names
+    assert "get_weather" in names
+
+
+def test_background_jobs_keep_thinking_off_when_chat_moved_to_gemini(monkeypatch):
+    """后台（判官/画像/记忆/摘要）仍按网关那套算，关思考必须照样下发。
+
+    丢了「关思考」不会报错，只会让每次判官调用白烧 70+ 思考 token——静默变贵，
+    比报错难查得多。所以这条断言看的是**后台那条路的 payload**。
+    """
+    _gemini_on(monkeypatch)
+    captured: dict = {}
+
+    class _Resp:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    def fake_post(url: str, **kwargs):
+        captured["url"] = url
+        captured["payload"] = kwargs["json"]
+        return _Resp()
+
+    monkeypatch.setattr(ai_proxy, "post", fake_post)
+    monkeypatch.setattr(ai_server.ai_metrics, "record", lambda **kwargs: None)
+
+    assert ai_server.quick_chat("系统", "用户", source="judge") == "ok"
+
+    payload = captured["payload"]
+    # #117 之后「关思考」的唯一下发方式就是 reasoning_effort 的「关」值；
+    # DeepSeek 的 thinking 方言已经删掉，不能再要求它出现。
+    assert payload["reasoning_effort"] == "none"
+    assert "thinking" not in payload
+    assert ai_capabilities.background_caps().name == "deepseek"
+    assert captured["url"].endswith("/chat/completions")

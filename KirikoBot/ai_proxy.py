@@ -57,3 +57,12 @@ def post(url: str, **kwargs):
     """直连/按 host 决定代理的 POST，不读环境变量。"""
     with session() as http:
         return http.post(url, proxies=for_url(url), **kwargs)
+
+
+def get(url: str, **kwargs):
+    """GET（用户发来的图片等）：按 host 决定代理，不读环境变量。
+
+    不用 `with session()`：调用方常常带 `stream=True` 在返回之后才读 body，
+    提前关掉 session 会把连接一起关掉。
+    """
+    return session().get(url, proxies=for_url(url), **kwargs)

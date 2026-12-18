@@ -31,8 +31,17 @@ class FakeResponse:
         self.status_code = status_code
         self.text = text
 
+    @property
+    def ok(self):
+        return self.status_code < 400
+
     def json(self):
         return self.data
+
+    def raise_for_status(self):
+        """网关那条路会调它；不实现的话回落测试全变成「未知异常」。"""
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"HTTP {self.status_code}", response=self)
 
 
 def chat_message(content="", tool_calls=None):
@@ -251,7 +260,8 @@ def test_vision_still_goes_to_the_background_backend(
     assert AiServer.vision_analyze(str(image), "描述", max_tokens=20) == "一张图"
     url, kwargs = gateway.calls[0]
     assert GEMINI_HOST not in url
-    assert Config.VISION_MODEL in kwargs["data"]
+    # 视觉必须是 VISION_MODEL，不能跟着 AI_MODEL 走（deepseek 传图会静默返回空）
+    assert kwargs["json"]["model"] == Config.VISION_MODEL
 
 
 # ── 开关与代理 ───────────────────────────────────────────────

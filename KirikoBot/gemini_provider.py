@@ -45,7 +45,12 @@ ERR_EMPTY = "empty_content"
 def endpoint() -> str:
     """完整端点。配置里存的是**基础地址**（…/v1beta/openai），路径由代码补——
     换分区端点时只改 base，不用记完整路径。"""
-    return f"{Config.GEMINI_BASE_URL.rstrip('/')}/chat/completions"
+    base = str(Config.GEMINI_BASE_URL or "").strip().rstrip("/")
+    # 两种写法都收：base（…/v1beta/openai）或完整地址。线上 .env 给的是前者，
+    # 但历史配置里有直接贴完整路径的，拼两次会 404。
+    if base.endswith("/chat/completions"):
+        return base
+    return f"{base}/chat/completions"
 
 
 def build_payload(server: Any) -> dict[str, Any]:
