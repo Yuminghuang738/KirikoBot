@@ -11,7 +11,8 @@
 - 机读部分：第 5 节的 `json contract` 代码块是**规范数据**。`tests/test_dashboard_api_contract.py` 直接解析它，做三件事：
   1. `app.js` 里每个 `fetch` / `EventSource` 的路径都能在 `main.app.url_map` 里匹配到（防 404）；
   2. 反向：`url_map` 里每条规则都在本契约登记过（防新增接口不写契约）；
-  3. 对可安全 GET 的接口实际发一次请求，断言响应体的键名和类型（防改名后页面白屏）。
+  3. 对可安全 GET 的接口实际发一次请求，断言响应体的键名和类型（防改名后页面白屏）；
+  4. 对一组只读/必然被拒的坏请求断言 `4xx + {ok:false, error:str}`（防失败态被改成 200 或空 body，前端 toast 变成 `undefined`）。
 - 新增页面 / 新卡片时，必须在第 5 节加条目、在第 3 节加页面索引，并在 `app.js` 里真正调用。
 
 ## 2. 认证与通用约定
@@ -404,6 +405,23 @@
       "consumer": "LLBot 事件推送（同上）", "probe": false, "required": {"status": "str"},
       "errors": {"400": "无效 JSON", "403": "签名校验失败", "413": "请求体过大"}
     }
+  ],
+  "error_probes": [
+    {"id": "reminders_create_400", "method": "POST", "path": "/api/reminders", "body": {}, "status": 400,
+     "required": {"ok": "bool", "error": "str"}},
+    {"id": "settings_get_400", "method": "GET", "path": "/api/settings/nope/1", "status": 400,
+     "required": {"ok": "bool", "error": "str"}},
+    {"id": "settings_patch_400", "method": "PATCH", "path": "/api/settings/group/1",
+     "body": {"key": "__not_a_feature__", "enabled": true}, "status": 400,
+     "required": {"ok": "bool", "error": "str"}},
+    {"id": "affection_adjust_400", "method": "POST", "path": "/api/affection/adjust",
+     "body": {"user_id": "1", "delta": 0}, "status": 400,
+     "required": {"ok": "bool", "error": "str"}},
+    {"id": "sticker_category_400", "method": "PATCH", "path": "/api/stickers/probe.png/category",
+     "body": {}, "status": 400,
+     "required": {"ok": "bool", "error": "str"}},
+    {"id": "dsh_execute_400", "method": "POST", "path": "/api/dsh/execute", "body": {}, "status": 400,
+     "required": {"ok": "bool", "error": "str"}}
   ],
   "known_drift": [],
   "infra_routes": [

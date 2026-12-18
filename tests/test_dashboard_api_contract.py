@@ -480,3 +480,35 @@ def test_response_fields_match_contract(endpoint, contract, api_client):
                     f"期望 {spec}，实际 {type(value).__name__}"
                 )
     assert not failures, "契约字段与真实响应不一致（页面会白屏/显示错值）：\n" + "\n".join(failures)
+
+
+# ── 闸门 4：失败态 ──────────────────────────────────────
+
+def test_error_responses_match_contract(contract, api_client):
+    """坏请求必须带明确的 4xx 与 {ok:false, error:str}，前端 toast 才有话可说。"""
+    failures: list[str] = []
+    for probe in contract.get("error_probes", []):
+        kwargs = {}
+        if "body" in probe:
+            kwargs["json"] = probe["body"]
+        response = api_client.open(probe["path"], method=probe["method"], **kwargs)
+        if response.status_code != probe["status"]:
+            failures.append(
+                f"{probe['id']} {probe['method']} {probe['path']} → "
+                f"HTTP {response.status_code}，契约要求 {probe['status']}"
+            )
+            continue
+        data = response.get_json(silent=True)
+        if not isinstance(data, dict):
+            failures.append(f"{probe['id']} 失败响应不是 JSON 对象")
+            continue
+        for key, spec in probe.get("required", {}).items():
+            value = _lookup(data, key)
+            if value is _MISSING:
+                failures.append(f"{probe['id']} 失败响应缺字段 {key}（{spec}）")
+            elif not _type_ok(value, spec):
+                failures.append(
+                    f"{probe['id']} 失败响应字段 {key} 类型不符："
+                    f"期望 {spec}，实际 {type(value).__name__}"
+                )
+    assert not failures, "失败态与契约不一致：\n" + "\n".join(failures)
