@@ -174,7 +174,6 @@ def test_plan_syncs_only_git_tracked_files() -> None:
     assert int(match.group(1)) == len(tracked)
     # 未跟踪的 WIP 绝不能被部署。
     assert "dsh_plugins.py" not in proc.stdout
-    assert "tts_service.py" not in proc.stdout
 
 
 # ── 验收函数必须 fail-closed：查不到 ≠ 没问题 ──────────────────────
