@@ -350,3 +350,73 @@ git config --local core.sshCommand 'ssh -F ~/.ssh/config'
 **任何 PR 合并前，执行者必须先在群里发一行「合 #X 开始」。** 其他人（含主 Bot 的其他会话）看到 PR 绿了也不许点合并。
 
 原因不是权限，是**顺序**：`#120`、`#113`、`#117` 三次都是用户账号在别的会话被提前合掉，其中 `#117` 直接把「先拆 `50d664c` 再合」这个顺序要求变成不可达（拆的时候主分支已经含它，新 PR 的 diff 为空）。合并队列只有在**单一执行者**手里才成立。
+
+## 12. 主对话切 Gemini：临时模型选择与回滚窗口（2026-12-19 02:09 上线）
+
+这次上线（`1725071`）主对话第一跳接的是 Gemini，配置不是永久的，写在这里免得只有当事人知道。
+
+### 12.1 `GEMINI_MODEL` 是**临时值**，走 `.env` 不走代码
+
+```
+GEMINI_MODEL=gemini-3-flash-preview     ← 现在线上跑这个
+```
+
+原因：`gemini-4-helium`（代码里的默认值）当天**免费档每日额度已耗尽**，实测每轮都 429。`gemini-3-flash-preview` 是当天唯一能稳定 200 的（带工具连打 3 次全成功，p50 2.73s）。
+
+**额度恢复后怎么切回去**（按 Pacific 午夜重置，12 月是 UTC−8，即**北京时间约 16:00**）：
+
+```
+# 1. 改 .env 一行
+sed -i 's/^GEMINI_MODEL=.*/GEMINI_MODEL=gemini-4-helium/' /root/kirikobot/KirikoBot/.env
+# 2. 重启（这是新增/改值里的「改值」——所以必须重建，不是 restart）
+cd /root/kirikobot && docker compose up -d my-robot
+# 3. 验：读 config 而不是看 .env 文件
+docker exec kirikobot python -c "from config import Config; print(Config.GEMINI_MODEL)"
+```
+
+**不改代码、不重新构建镜像。** 切之前先验一次 helium 是否真的恢复（别凭时间猜）：
+
+```
+docker exec kirikobot python -c "
+import requests
+from config import Config
+r = requests.post(Config.GEMINI_BASE_URL,
+    headers={'Authorization': 'Bearer ' + Config.GEMINI_API_KEY},
+    json={'model': 'gemini-4-helium', 'messages': [{'role': 'user', 'content': '在吗'}], 'max_tokens': 8},
+    proxies={'https': Config.AI_PROXY}, timeout=30)
+print(r.status_code, str(r.json())[:120])"
+```
+
+200 才切；429 就继续用 preview。
+
+### 12.2 已知的代价（上线时实测，不是估计）
+
+| 路径 | 模型 | 延迟 |
+|---|---|---|
+| 主对话（Gemini 第一跳） | `gemini-3-flash-preview` | **3.85 / 4.63s**（p50 3.85，n=3） |
+| 主对话（429 回落网关） | `deepseek-v4.1-flash-1214` | **1.82s** |
+| 判官 | 网关 | 0.84 / 1.55s |
+| 摘要 | 网关 | 3.85–6.49s ← 后台不发思考字段，走默认档 |
+
+免费档是 **5 次/分钟**：连打 4 次真实主对话，第 4 次就 429 并回落。回落对用户无感（照常回复），但主对话整体比纯网关慢约 2 秒。这是有意的取舍，不是故障。
+
+### 12.3 回滚必须 `up -d`，不能 `restart`
+
+这次 `.env` 里同时有**新增**变量（`AI_PROVIDER` / `AI_API_KEY` / `AI_BASE_URL` / `AI_MODEL` / `GEMINI_*` / `AI_PROXY`）和**改值**的变量（`VISION_MODEL`：`deepseek-flash` → `qwen3.5-omni-flash`）。按第 7 条，改值必须重建容器：
+
+```
+tar -xzf /root/kirikobot/.deploy-backup/pre-gemini-<ts>/code.tgz -C /root/kirikobot
+cp -p /root/kirikobot/.deploy-backup/pre-gemini-<ts>/.env.bak /root/kirikobot/KirikoBot/.env
+cd /root/kirikobot && docker compose up -d my-robot      # 不是 restart
+```
+
+用 `restart` 会得到「以为回滚了、其实 `AI_PROVIDER` 还是 gemini、`VISION_MODEL` 还是新值」——静默错，比报错难查。
+
+**只想关掉 Gemini、其余不动**的最小回滚（不用还原整个快照）：
+
+```
+sed -i 's/^AI_PROVIDER=.*/AI_PROVIDER=deepseek/' /root/kirikobot/KirikoBot/.env
+cd /root/kirikobot && docker compose up -d my-robot
+```
+
+`gemini_active()` 要求「开关是 gemini + key 非空」同时成立，所以清空 `GEMINI_API_KEY` 也能关掉这一跳。
