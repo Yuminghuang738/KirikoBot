@@ -113,10 +113,14 @@ deepseek」。`restart` 不会丢刚装的包（容器没重建），所以这�
    ```bash
    docker exec kirikobot sqlite3 /app/robot.db \
      "SELECT provider, model, COUNT(*) FROM ai_calls
-      WHERE created_at > datetime('now','-10 minutes') GROUP BY 1,2;"
+      WHERE timestamp > datetime('now','localtime','-10 minutes') GROUP BY 1,2;"
    ```
 
    期望能看到 `antigravity` 行；如果全是 `deepseek` 或空，说明还在回落。
+   注意列名是 `timestamp`（`ai_calls` 里没有 `created_at`），而且它存的是
+   `localtime`，比较时也要带 `'localtime'`，否则会差一个时区、查出空结果。
+   如果报 `no such column: provider`，说明这个库还没被新代码打开过（补列是
+   启动时 `ALTER TABLE` 做的），重启服务后再查。
 
 ## 5. 回落时的表现
 
