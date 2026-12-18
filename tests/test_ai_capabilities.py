@@ -408,8 +408,6 @@ def test_switching_back_to_deepseek_still_uses_the_deepseek_tier(monkeypatch):
     assert caps.name == "deepseek"
     assert caps.supports_balance is True
     assert caps.reasoning_off_value == "none"
-    # 关思考时不能发 DeepSeek 的 "none"：通用档没有可靠关闭值
-    assert caps.reasoning_off_value is None
 
 
 def test_switching_back_to_deepseek_still_selects_deepseek(monkeypatch):
