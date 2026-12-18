@@ -138,15 +138,21 @@ def active_provider_name() -> str:
 def background_caps() -> Capabilities:
     """`AI_BASE_URL` 那条路的能力：判官 / 画像 / 记忆 / 摘要 / 回落措辞。
 
-    它们跑在网关上的 deepseek 模型上，**和主对话是哪家无关**。拿主对话的能力集
-    去拼这里的请求，会静默丢掉 `thinking: {"type": "disabled"}`——判官、画像这些
-    本该关掉思考的调用会落到服务端默认档，每次白烧 70+ 思考 token，没人报错。
+    它们跑在 `AI_BASE_URL` 那条路上，**和主对话是哪家无关**。拿主对话的能力集
+    去拼这里的请求，会静默丢掉「关思考」的取值——判官、画像这些本该关掉思考的
+    调用会落到服务端默认档，每次白烧 70+ 思考 token，没人报错。
 
     行为必须和切换前完全一致：`AI_PROVIDER=gemini` 只决定主对话。
+
+    但「后台那条路」是不是 DeepSeek，要按**地址**判断，不能因为开关叫 gemini
+    就直接返回 DEEPSEEK：部署配置正是「`AI_PROVIDER=gemini` + `AI_BASE_URL` 指
+    国内网关」，此时 `supports_reasoning_passthrough` 仍为 True，
+    `follow_up_request` 会把 `reasoning_content` 回传给不认它的网关（严格实现
+    直接 400）。守卫和 `current()` 用同一个。
     """
     name = str(getattr(Config, "AI_PROVIDER", "") or "deepseek").strip().lower()
     if name == "gemini":
-        return DEEPSEEK
+        return DEEPSEEK if _base_url_is_deepseek() else OPENAI_COMPAT
     # antigravity 开关开着但 SDK/key 缺失时，请求实际走的是 HTTP，能力按那个算。
     return for_provider(active_provider_name())
 

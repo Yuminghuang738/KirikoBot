@@ -573,3 +573,29 @@ def test_background_jobs_keep_thinking_off_when_chat_moved_to_gemini(monkeypatch
     assert "thinking" not in payload
     assert ai_capabilities.background_caps().name == "deepseek"
     assert captured["url"].endswith("/chat/completions")
+
+
+def test_background_caps_follow_the_base_url_not_the_switch(monkeypatch):
+    """`AI_PROVIDER=gemini` 只决定主对话；后台那条路是不是 DeepSeek 按**地址**判。
+
+    部署配置是「gemini 主对话 + `AI_BASE_URL` 指国内网关」。这里要是因为开关叫
+    gemini 就直接返回 DEEPSEEK，`follow_up_request` 会把 `reasoning_content`
+    回传给网关——严格实现直接 400，而且只在带工具的那一轮才炸。
+    """
+    _gemini_on(monkeypatch)
+
+    monkeypatch.setattr(
+        Config, "AI_BASE_URL",
+        "https://cn-beijing.example.com/compatible-mode/v1",
+    )
+    caps = ai_capabilities.background_caps()
+    assert caps is ai_capabilities.OPENAI_COMPAT
+    assert caps.supports_reasoning_passthrough is False
+    assert caps.supports_balance is False
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
+
+    monkeypatch.setattr(
+        Config, "AI_BASE_URL",
+        "https://api.deepseek.com/chat/completions",
+    )
+    assert ai_capabilities.background_caps() is ai_capabilities.DEEPSEEK
