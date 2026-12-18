@@ -25,7 +25,7 @@ def _thinking_extra(thinking: bool) -> dict[str, Any]:
     vision / judge 这些本该关掉思考的调用会静默变贵；严格的 OpenAI 实现收到
     这个字段会 400。所以按能力开关，不按厂商名。
     """
-    if not ai_capabilities.current().supports_thinking_field:
+    if not ai_capabilities.current().supports_thinking_toggle:
         return {}
     return {"thinking": {"type": "enabled" if thinking else "disabled"}}
 
@@ -79,7 +79,7 @@ def quick_chat(
         "temperature": temperature,
         "stream": False,
     }
-    if thinking:
+    if thinking and ai_capabilities.current().supports_reasoning_effort:
         payload["reasoning_effort"] = Config.AI_REASONING_EFFORT
 
     started = time.perf_counter()
@@ -97,6 +97,7 @@ def quick_chat(
         data = resp.json()
         ai_metrics.record(
             source=source, kind="quick", model=payload["model"],
+            provider=ai_capabilities.current().name,
             latency_ms=(time.perf_counter() - started) * 1000,
             usage=data, success=True,
         )
@@ -104,12 +105,14 @@ def quick_chat(
     except requests.RequestException as exc:
         logger.info("quick_chat: API unavailable")
         ai_metrics.record(source=source, kind="quick", model=payload["model"],
+                          provider=ai_capabilities.current().name,
                           latency_ms=(time.perf_counter() - started) * 1000,
                           success=False, error=f"{type(exc).__name__}: {exc}")
         return None
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         logger.exception("quick_chat: unexpected response shape")
         ai_metrics.record(source=source, kind="quick", model=payload["model"],
+                          provider=ai_capabilities.current().name,
                           latency_ms=(time.perf_counter() - started) * 1000,
                           success=False, error=f"{type(exc).__name__}: {exc}")
         return None
@@ -122,9 +125,9 @@ class AiServer:
         user_text: str,
         history_list: list[dict[str, Any]] | None = None,
         tools: list[dict[str, Any]] | None = None,
-        model_type: str = Config.AI_MODEL,
+        model_type: str | None = None,
         thinking_type: str = "disabled",
-        reasoning_effort: str = Config.AI_REASONING_EFFORT,
+        reasoning_effort: str | None = None,
     ) -> None:
         if history_list is None:
             history_list = []
@@ -133,9 +136,11 @@ class AiServer:
 
         self.system_text = system_text
         self.user_text = user_text
-        self.model_type = model_type
+        # 默认值在调用时现读 Config：写进签名会在 import 时把当时的模型名 /
+        # 档位钉死，切 provider 之后整条进程还在按旧值记账。
+        self.model_type = model_type or Config.AI_MODEL
         self.thinking_type = thinking_type
-        self.reasoning_effort = reasoning_effort
+        self.reasoning_effort = reasoning_effort or Config.AI_REASONING_EFFORT
         self.history_list = history_list
         self.tools = tools
 
@@ -230,7 +235,7 @@ class AiServer:
             "logprobs": False,
             "top_logprobs": None,
         }
-        if self.thinking_type == "enabled":
+        if self.thinking_type == "enabled" and ai_capabilities.current().supports_reasoning_effort:
             # Only meaningful with thinking on; the API rejects/defaults otherwise.
             request_dict["reasoning_effort"] = self.reasoning_effort
 
@@ -394,7 +399,7 @@ class AiServer:
             "top_p": 0.9,
             "stream": False,
         }
-        if self.thinking_type == "enabled":
+        if self.thinking_type == "enabled" and ai_capabilities.current().supports_reasoning_effort:
             request_dict["reasoning_effort"] = self.reasoning_effort
 
         headers = {
