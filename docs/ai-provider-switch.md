@@ -41,14 +41,35 @@ python3 -m pytest tests/test_antigravity_sdk_smoke.py -q
 ## 3. 环境变量
 
 改 `/root/kirikobot/KirikoBot/.env`（compose 的 `env_file` 指向 `./KirikoBot/.env`，
-根目录那份 `.env` 没人读）。改完必须**重建容器**，`restart` 不会重读 `env_file`：
+根目录那份 `.env` 没人读）。**线上现在没有 `AI_PROVIDER=` 这一行**（靠默认值在跑
+deepseek），所以是追加而不是替换：
 
 ```bash
+ENV_FILE=/root/kirikobot/KirikoBot/.env
+# 有这行就替换、没有就追加：只 append 会让已有的 AI_PROVIDER=deepseek 赢过新值
+grep -q '^AI_PROVIDER=' "$ENV_FILE" \
+  && sed -i 's/^AI_PROVIDER=.*/AI_PROVIDER=antigravity/' "$ENV_FILE" \
+  || echo 'AI_PROVIDER=antigravity' >> "$ENV_FILE"
+grep -q '^GEMINI_API_KEY=' "$ENV_FILE" \
+  && sed -i 's|^GEMINI_API_KEY=.*|GEMINI_API_KEY=<你的 key>|' "$ENV_FILE" \
+  || echo 'GEMINI_API_KEY=<你的 key>' >> "$ENV_FILE"
+
+# 1) 重建容器：env_file 只在创建时读，restart 不会重读
 docker compose up -d --force-recreate my-robot
-docker exec kirikobot pip install google-antigravity==0.1.24   # 重建后要重装
+# 2) 重建会把 docker exec 装的包丢掉，重装
+docker exec kirikobot pip install google-antigravity==0.1.24
+# 3) 必须再重启一次：_load_sdk() 的失败结果在进程内被缓存
+#    （_SDK_LOADED=True / _SDK_CACHE=None），不重启就一直判定「未安装」，回落 deepseek
+docker compose restart my-robot
 ```
 
-用 `restart` 的后果是：开关和回滚都静默不生效，容器还是按旧环境变量在跑。
+三步缺一不可。**只做 1+2 不做 3 是最阴的失败**：包已经装进容器、`python -c
+"import google.antigravity"` 能过、§2 那个冒烟测试（新进程）也能过，但正在跑的
+服务进程还记着「导入失败」，日志继续打「未安装 google-antigravity → 回落
+deepseek」。`restart` 不会丢刚装的包（容器没重建），所以这一步只让进程重新导入。
+
+反过来，只 `restart` 不重建的后果是：开关和回滚静默不生效，容器还是按旧环境
+变量在跑。
 
 | 变量 | 默认 | 作用 |
 |---|---|---|
@@ -114,7 +135,12 @@ docker exec kirikobot pip install google-antigravity==0.1.24   # 重建后要重
 改一行、重启：
 
 ```bash
-sed -i 's/^AI_PROVIDER=.*/AI_PROVIDER=deepseek/' /root/kirikobot/KirikoBot/.env
+ENV_FILE=/root/kirikobot/KirikoBot/.env
+# 有这行就替换，没有就追加 —— 直接 sed 在缺行时是静默不改
+grep -q '^AI_PROVIDER=' "$ENV_FILE" \
+  && sed -i 's/^AI_PROVIDER=.*/AI_PROVIDER=deepseek/' "$ENV_FILE" \
+  || echo 'AI_PROVIDER=deepseek' >> "$ENV_FILE"
+
 docker compose up -d --force-recreate my-robot            # restart 不重读 env_file
 docker logs kirikobot --since 1m | grep "AI provider"     # 期望: AI provider: deepseek
 ```
