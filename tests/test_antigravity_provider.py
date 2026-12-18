@@ -212,7 +212,7 @@ class TestAvailability:
             seen["url"] = url
             return Resp()
 
-        monkeypatch.setattr(ai_server.requests, "post", fake_post)
+        monkeypatch.setattr(ai_server.ai_proxy, "post", fake_post)
         assert ai_server.quick_chat("s", "u") == "deepseek 回答"
         assert seen["url"] == Config.DEEPSEEK_API
         assert FakeAgent.instances == [], "没 key 不能起 localharness"
@@ -232,7 +232,7 @@ class TestAvailability:
             seen["url"] = url
             return Resp()
 
-        monkeypatch.setattr(ai_server.requests, "post", fake_post)
+        monkeypatch.setattr(ai_server.ai_proxy, "post", fake_post)
         assert ai_server.quick_chat("s", "u") == "旧路径"
         assert seen["url"] == Config.DEEPSEEK_API
 
@@ -470,7 +470,7 @@ class TestVision:
             def iter_content(self, size):
                 yield b"\x89PNG-data"
 
-        monkeypatch.setattr(ai_server.requests, "get", lambda *a, **k: Resp())
+        monkeypatch.setattr(ai_server.ai_proxy, "get", lambda *a, **k: Resp())
         seen: dict[str, Any] = {}
 
         def fake_vision(data, mime_type, prompt, **kw):
