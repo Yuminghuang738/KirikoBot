@@ -13,6 +13,7 @@ from requests.adapters import HTTPAdapter, Retry
 import ai_capabilities
 import ai_metrics
 import antigravity_provider
+import net_proxy
 from config import Config
 
 logger = logging.getLogger(__name__)
@@ -95,6 +96,8 @@ def quick_chat(
             },
             json=payload,
             timeout=timeout or Config.REQUEST_TIMEOUT,
+            # 端点在 Google 时走 AI_PROXY，DeepSeek 直连（见 net_proxy.py）
+            **net_proxy.request_kwargs(_resolve_chat_url(Config.AI_BASE_URL)),
         )
         resp.raise_for_status()
         data = resp.json()
@@ -259,6 +262,7 @@ class AiServer:
                 headers=headers,
                 data=json.dumps(request_dict),
                 timeout=Config.REQUEST_TIMEOUT,
+                **net_proxy.request_kwargs(_resolve_chat_url(Config.AI_BASE_URL)),
             )
             response.raise_for_status()
         except requests.exceptions.Timeout:
@@ -421,6 +425,7 @@ class AiServer:
                 headers=headers,
                 data=json.dumps(request_dict),
                 timeout=Config.REQUEST_TIMEOUT,
+                **net_proxy.request_kwargs(_resolve_chat_url(Config.AI_BASE_URL)),
             )
             response.raise_for_status()
             response_data = response.json()
@@ -549,6 +554,7 @@ class AiServer:
                 },
                 json=payload,
                 timeout=45,
+                **net_proxy.request_kwargs(_resolve_chat_url(Config.AI_BASE_URL)),
             )
             if not resp.ok:
                 try:

@@ -67,6 +67,10 @@ class Config:
         or os.getenv("DEEPSEEK_TOKEN")
         or None
     )
+    # AI 端点的出站代理。**只有 Google 端点会用它**（见 net_proxy.py）：DeepSeek
+    # 与自建网关始终直连，代理挂了也不影响回落。留空 = 不代理。
+    # 容器里写 compose 服务名：AI_PROXY="http://proxy:7890"
+    AI_PROXY: Final[str] = (os.getenv("AI_PROXY") or "").strip()
     # ── Model ─────────────────────────────────────────
     # DeepSeek V4.1 Flash (API model name `deepseek-flash`). V4.1 Flash tops
     # the retired V4 Pro / V4 Flash / V4 Flash Vision Exp models and is
