@@ -57,6 +57,20 @@ ANTIGRAVITY = Capabilities(
     supports_reasoning_effort=False,
 )
 
+# 主对话第一跳用的 Gemini（OpenAI 兼容端点）。它**不是** `AI_PROVIDER` 的取值，
+# 所以不进 `KNOWN`：主对话走它，后台调用仍然走 `AI_BASE_URL` 网关，两条链路的
+# 能力必须分开问。能力上是典型严格实现——没有 thinking 方言（给了会 400）、
+# 没有余额接口、不回传 reasoning_content，只认官方 reasoning_effort。
+GEMINI = Capabilities(
+    name="gemini",
+    supports_tools=True,
+    supports_vision=True,
+    supports_balance=False,
+    supports_reasoning_passthrough=False,
+    supports_thinking_toggle=False,
+    supports_reasoning_effort=True,
+)
+
 # 默认/未知开关值都按 OpenAI 兼容 HTTP（deepseek）处理，和 ai_server 的回落一致。
 KNOWN: dict[str, Capabilities] = {
     "deepseek": DEEPSEEK,
@@ -79,6 +93,23 @@ def current() -> Capabilities:
     # 唯一真源：provider_label() 已经把「开关开没开、SDK/key 在不在」解析成
     # 实际落点；能力层再自己判断一遍，两份判断迟早分叉（Aya ① 就是这么漏的）。
     return for_provider(antigravity_provider.provider_label())
+
+
+def thinking_extra(caps: Capabilities, *, thinking: bool, effort: str) -> dict[str, Any]:
+    """「这一轮要不要思考」的全部表达，按能力位拼，不按厂商名。
+
+    - 有 `thinking` 开关的后端（DeepSeek）：下发 `thinking:{type}`；
+    - 只有 `reasoning_effort` 的后端（Gemini）：思考时只发档位。
+
+    **两个字段不能同时发**，所以只有这一份实现：两份实现迟早有一份会两个都
+    发出去，而那个 400 只会出现在线上。
+    """
+    extra: dict[str, Any] = {}
+    if caps.supports_thinking_toggle:
+        extra["thinking"] = {"type": "enabled" if thinking else "disabled"}
+    if thinking and caps.supports_reasoning_effort:
+        extra["reasoning_effort"] = effort
+    return extra
 
 
 # ── 工具按能力过滤 ────────────────────────────────────────
