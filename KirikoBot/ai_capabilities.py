@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import antigravity_provider
 from config import Config
@@ -78,6 +79,35 @@ def current() -> Capabilities:
     # 唯一真源：provider_label() 已经把「开关开没开、SDK/key 在不在」解析成
     # 实际落点；能力层再自己判断一遍，两份判断迟早分叉（Aya ① 就是这么漏的）。
     return for_provider(antigravity_provider.provider_label())
+
+
+# ── 工具按能力过滤 ────────────────────────────────────────
+# 工具名 → 需要的 Capabilities 字段。没列在这里的工具一律可用。
+# 这张表是「模型看不到就调不了」的闸门：光声明能力不筛 schema，模型照样会
+# 去调一个调不通的工具，然后把错误当答案讲给用户。`check_balance` 就是现成
+# 的例子——切到不支持余额查询的后端后，它查回来的还是 DeepSeek 的余额，而
+# 对话已经跑在另一家上了，等于给用户看假数据。
+TOOL_CAPABILITY: dict[str, str] = {
+    "check_balance": "supports_balance",
+}
+
+
+def tool_allowed(tool_name: str, caps: Capabilities | None = None) -> bool:
+    """这个工具在当前 provider 下是否应该下发给模型。"""
+    needed = TOOL_CAPABILITY.get(tool_name)
+    if not needed:
+        return True
+    return bool(getattr(caps or current(), needed, False))
+
+
+def filter_tools(tools: list[dict[str, Any]],
+                 caps: Capabilities | None = None) -> list[dict[str, Any]]:
+    """去掉当前 provider 做不到的工具，保持原有顺序。"""
+    resolved = caps or current()
+    return [
+        t for t in tools
+        if tool_allowed((t.get("function") or {}).get("name", ""), resolved)
+    ]
 
 
 def startup_line() -> str:
