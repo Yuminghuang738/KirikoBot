@@ -1,4 +1,8 @@
-"""DSH 任务详情：鉴权、arguments/result、筛选与统计口径。"""
+"""DSH 任务详情接口：鉴权、arguments/result、筛选与统计口径。
+
+原 `TestDshDetailFrontendSafety` 断言的 DSH 任务面板前端已随 R20 删除，
+那两条断言一并移除；后端接口这轮不动，等 Ren 的 PR 删路由时再整文件删。
+"""
 from __future__ import annotations
 
 import base64
@@ -86,24 +90,3 @@ class TestDshTaskDetails:
         monkeypatch.setattr(main, "db", db)
 
         assert client.get("/api/dsh/tasks?limit=999").get_json()["filters"]["limit"] == 100
-
-
-class TestDshDetailFrontendSafety:
-    def _js(self) -> str:
-        from pathlib import Path
-
-        return (Path(__file__).resolve().parents[1] / "KirikoBot/static/js/app.js").read_text(
-            encoding="utf-8",
-        )
-
-    def test_user_content_is_written_with_textcontent(self):
-        js = self._js()
-        assert "v.textContent = value" in js, "arguments/result 必须用 textContent 渲染"
-        assert "console.log(t.arguments" not in js
-        assert "console.log(t.result" not in js
-
-    def test_rows_use_event_delegation_not_inline_onclick(self):
-        js = self._js()
-        assert "row.dataset.taskId" in js
-        assert "box.addEventListener('click'" in js
-        assert "onclick=\"toggleDsh" not in js
