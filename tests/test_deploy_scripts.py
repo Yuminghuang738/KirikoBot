@@ -275,3 +275,47 @@ def test_verify_after_restart_passes_when_all_checks_ok() -> None:
         HEALTHZ_WAIT=1, HEALTHY_WAIT=1,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+def _run_req_helper(helper: str, local_text: str, remote_text: str, tmp_path):
+    local = tmp_path / "local-requirements.txt"
+    remote = tmp_path / "remote-requirements.txt"
+    local.write_text(local_text, encoding="utf-8")
+    remote.write_text(remote_text, encoding="utf-8")
+    cmd = f'source "{COMMON}"; {helper} "$LOCAL_REQ" "$REMOTE_REQ"'
+    return subprocess.run(
+        [BASH, "-c", cmd], capture_output=True, text=True,
+        env={"PATH": "/usr/bin:/bin", "LOCAL_REQ": str(local), "REMOTE_REQ": str(remote)},
+    )
+
+
+def test_requirements_bound_change_is_not_a_new_dependency(tmp_path) -> None:
+    """同名包只改版本约束（lxml<6.0 → <7.0）不该被当成新增依赖拦下。"""
+    local = "lxml>=5.0,<7.0\nflask>=3.0,<4.0\n"
+    remote = "lxml>=5.0,<6.0\nflask>=3.0,<4.0\n"
+
+    proc = _run_req_helper("requirements_new_packages", local, remote, tmp_path)
+    assert proc.stdout.strip() == "", proc.stderr
+
+    proc = _run_req_helper("requirements_bound_changes", local, remote, tmp_path)
+    assert proc.stdout.strip() == "lxml\t>=5.0,<7.0", proc.stderr
+
+
+def test_requirements_true_new_dependency_still_blocks(tmp_path) -> None:
+    """远端完全没有的包仍然是「新增依赖」，必须拦下（不能只靠文件名/行数）。"""
+    local = "lxml>=5.0,<7.0\norjson>=3.9\n"
+    remote = "lxml>=5.0,<6.0\n"
+
+    proc = _run_req_helper("requirements_new_packages", local, remote, tmp_path)
+    assert proc.stdout.strip() == "orjson", proc.stderr
+
+
+def test_requirements_helpers_ignore_extras_markers_and_comments(tmp_path) -> None:
+    local = "uvicorn[standard]>=0.30  # 注释\nlxml>=5.0,<7.0 ; python_version >= '3.8'\n"
+    remote = "lxml>=5.0,<6.0\n"
+
+    proc = _run_req_helper("requirements_new_packages", local, remote, tmp_path)
+    assert proc.stdout.strip() == "uvicorn", proc.stderr
+
+    proc = _run_req_helper("requirements_bound_changes", local, remote, tmp_path)
+    assert proc.stdout.strip() == "lxml\t>=5.0,<7.0", proc.stderr

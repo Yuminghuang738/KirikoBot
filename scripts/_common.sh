@@ -102,6 +102,80 @@ requirements_added_count() {
         <(printf '%s\n' "$remote_content") "$local_file" | wc -l
 }
 
+# 把一行 requirement 规约成「包名」和「版本约束」的 awk 片段。
+# 纯文本比较会把 lxml>=5.0,<6.0 → <7.0 这类同名包改约束误判成「新增依赖」，
+# 但它们不需要重建镜像，只要容器里已装版本满足新约束即可。
+REQ_AWK_HELPERS='
+function req_trim(s) { gsub(/^[[:space:]]+/, "", s); gsub(/[[:space:]]+$/, "", s); return s }
+function req_pkg(s,   t) {
+    sub(/[[:space:]]*#.*/, "", s); sub(/;.*/, "", s); s = req_trim(s)
+    t = s; sub(/[<>=!~\[].*/, "", t); return req_trim(t)
+}
+function req_spec(s,   i, t) {
+    sub(/[[:space:]]*#.*/, "", s); sub(/;.*/, "", s); s = req_trim(s)
+    i = match(s, /[<>=!~]/); if (i == 0) return ""
+    t = substr(s, i); gsub(/[[:space:]]/, "", t); return t
+}
+'
+
+# 列出本地有、远端按「包名」完全没有的依赖（真正的重新镜像才需要的）。
+# 参数：<本地 requirements> <远端 requirements 文件>
+requirements_new_packages() {
+    local local_file=$1 remote_file=$2
+    awk "$REQ_AWK_HELPERS"'
+        NR == FNR { seen[req_pkg($0)] = 1; next }
+        { n = req_pkg($0); if (n != "" && !(n in seen)) print n }
+    ' "$remote_file" "$local_file"
+}
+
+# 列出「同名包、但整行不同」的版本约束变化，输出 "<包名>\t<新约束>"。
+# 这些行不需要重建镜像，但调用方必须再用 requirements_installed_ok 校验。
+requirements_bound_changes() {
+    local local_file=$1 remote_file=$2
+    awk "$REQ_AWK_HELPERS"'
+        NR == FNR { lines[$0] = 1; names[req_pkg($0)] = 1; next }
+        {
+            n = req_pkg($0)
+            if (n == "" || !(n in names) || ($0 in lines)) next
+            print n "\t" req_spec($0)
+        }
+    ' "$remote_file" "$local_file"
+}
+
+# 在目标容器里校验已装版本满足新的版本约束（同名包改约束时的替代校验）。
+# fail-closed：ssh 失败、包未安装、版本不满足，一律返回非 0。
+# 参数：$1 = "<包名>\t<约束>" 的多行文本
+requirements_installed_ok() {
+    local rows=$1 payload out
+    payload=$(printf '%s' "$rows" | base64 | tr -d '\n')
+    if out=$(remote "docker exec -i '$CONTAINER' python -" <<PY 2>&1
+import base64, sys
+import importlib.metadata as md
+from pip._vendor.packaging.specifiers import SpecifierSet
+from pip._vendor.packaging.version import Version
+
+rows = [r for r in base64.b64decode("$payload").decode().splitlines() if r.strip()]
+problems = []
+for row in rows:
+    name, spec = row.split("\\t", 1)
+    try:
+        installed = md.version(name)
+    except Exception:
+        problems.append(name + ": 容器内未安装")
+        continue
+    if spec and Version(installed) not in SpecifierSet(spec):
+        problems.append(name + ": 已装 " + installed + " 不满足 " + spec)
+
+print("\\n".join(problems))
+sys.exit(1 if problems else 0)
+PY
+    ); then
+        return 0
+    fi
+    err "容器内已装版本不满足新约束：${out:-（校验未产出输出，按 FAIL 处理）}"
+    return 1
+}
+
 # 重启服务（不重建镜像）。调用方在重启前自己取 since 时间戳。
 restart_service() {
     log "重启 ${SERVICE}（docker compose restart，不重建）"
