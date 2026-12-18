@@ -1229,10 +1229,45 @@ class ExplainSelfTool:
         )
         ai.user_text = ai.tool_result_text
 
+    # 模型 id → 人看得懂的名字。查不到就原样显示 id，绝不猜。
+    MODEL_DISPLAY = {
+        "deepseek-flash": "DeepSeek V4.1 Flash",
+        "deepseek-v4.1-flash-1214": "DeepSeek V4.1 Flash",
+        "gemini-4-helium": "Gemini 4 Helium",
+        "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+        "gemini-3.5-flash": "Gemini 3.5 Flash",
+        "qwen3.5-omni-flash": "Qwen3.5 Omni Flash",
+    }
+
+    @classmethod
+    def _model_line(cls, last: dict[str, Any]) -> list[str]:
+        """「模型」那一节。老数据的 provider/model 是空的，整段省略。"""
+        model = (last.get("model") or "").strip()
+        provider = (last.get("provider") or "").strip()
+        if not model and not provider:
+            return []
+
+        label = cls.MODEL_DISPLAY.get(model, model) if model else ""
+        shown = f"{label}（{model}）" if label and label != model else (model or provider)
+        out = [f"模型：{shown}"]
+
+        # 这一轮实际跑的 provider 和现在配置的不一样 = 当时回落过。
+        # 原因存不下来（额度/超时/没 key 都可能），所以只说事实、给常见原因。
+        try:
+            import ai_capabilities
+            configured = ai_capabilities.active_provider_name()
+        except Exception:
+            configured = ""
+        if provider and configured and provider != configured:
+            out.append(f"      ↳ 这一轮实际走的是 {provider}（当前配置为 {configured}；"
+                       f"额度耗尽、超时或未配置 key 时会自动回落）")
+        return out
+
     def _render(self, last: dict[str, Any]) -> str:
         lines = ["【上一轮原始记录 · 调试输出】"]
         if last.get("timestamp"):
             lines.append(f"时间：{last['timestamp']}")
+        lines.extend(self._model_line(last))
 
         reasoning = (last.get("reasoning") or "").strip()
         lines.append("")

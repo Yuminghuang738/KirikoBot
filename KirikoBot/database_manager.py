@@ -165,6 +165,14 @@ class DatabaseManager:
                     connect.execute("ALTER TABLE history ADD COLUMN reasoning TEXT DEFAULT ''")
                 except sqlite3.OperationalError:
                     pass  # Column already exists
+                # 每条回复实际用的是哪个模型 / 哪家 provider。explain_self 会显示
+                # 它，回落时用户能一眼看出「为什么今天变笨了」。老数据留空。
+                for col in ("provider", "model"):
+                    try:
+                        connect.execute(
+                            f"ALTER TABLE history ADD COLUMN {col} TEXT DEFAULT ''")
+                    except sqlite3.OperationalError:
+                        pass  # Column already exists
                 connect.execute(
                     """CREATE TABLE IF NOT EXISTS tarot_history(
                         id        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -549,13 +557,15 @@ class DatabaseManager:
         self, role: str, user_id: str, group_id: str | None,
         content: str, tool_calls: str, tool_call_id: str,
         reasoning: str = "",
+        provider: str = "", model: str = "",
     ) -> None:
         self.deposit(
             "history",
-            "(role, user_id, group_id, content, tool_calls, tool_call_id, reasoning)",
-            "(?, ?, ?, ?, ?, ?, ?)",
+            "(role, user_id, group_id, content, tool_calls, tool_call_id, "
+            "reasoning, provider, model)",
+            "(?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (role, user_id, group_id, content, tool_calls, tool_call_id,
-             reasoning[:8000]),
+             reasoning[:8000], (provider or "")[:40], (model or "")[:80]),
         )
 
     def get_last_bot_turn(self, user_id: str, group_id: str | None) -> dict[str, Any] | None:
@@ -567,7 +577,8 @@ class DatabaseManager:
         """
         try:
             rows = self.fetch_data(
-                "SELECT content, tool_calls, reasoning, timestamp FROM history "
+                "SELECT content, tool_calls, reasoning, timestamp, provider, model "
+                "FROM history "
                 "WHERE role = 'assistant' AND user_id = ? AND IFNULL(group_id,'') = ? "
                 "ORDER BY id DESC LIMIT 1",
                 (user_id, group_id or ""),
@@ -578,7 +589,8 @@ class DatabaseManager:
         if not rows:
             return None
         return {"content": rows[0][0], "tool_calls": rows[0][1] or "",
-                "reasoning": rows[0][2] or "", "timestamp": rows[0][3]}
+                "reasoning": rows[0][2] or "", "timestamp": rows[0][3],
+                "provider": rows[0][4] or "", "model": rows[0][5] or ""}
 
     def deposit_tarot_history(self, user_id: str, card_name: str) -> None:
         self.deposit("tarot_history", "(user_id, card_name)", "(?, ?)", (user_id, card_name))
