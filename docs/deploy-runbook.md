@@ -207,13 +207,22 @@ ssh … 'sha256sum /root/kirikobot/KirikoBot/main.py'
 
 ## 7. 硬规矩（2026-12-19 起，违反即视为未授权变更）
 
-1. **部署只走 `scripts/deploy.sh`，一次都不例外。** 不走脚本的部署，事后必须补一份说明（改了什么、为什么绕、怎么验的），否则按未授权变更处理。
-   实证动机：2026-12-19 23:40 之后至少 4 次上线没有留下「当时对应哪个 sha」的记录，其中一次连快照都没有。
+编号连续、每条只讲一件事。事故里有人说「按第 8 条」时，必须能唯一定位到一条。
 
-   **它的已知局限必须记住：脚本只同步 `KirikoBot/*`（`.py` / `templates/` / `static/` / `requirements.txt`），从不同步 `docker-compose.yml`。** 所以 compose 的任何变化（新增 `proxy` 服务、改 env、改挂载）都要**手动同步并单独记录**，否则就是「仓库里有、线上没有」的漂移。这不是假设：服务器 compose 从 2026-11-14（`830d5e5` 删掉 `3085:3085` 端口映射）起就与仓库漂移，代理服务加进来时又漂了一次。
-2. **谁合并谁部署**，同一件事同一个人做完；部署完在群里留一行：`commit` / 快照路径 / `healthz` / 启动行 / 错误计数。
-3. **回滚以 `.bak` 为准，不以仓库为准。** 仓库与线上已经漂过一次（`docker-compose.yml`：线上改动前 `2dcfb0ce` → 现在 `dc77c930`，仓库版与线上版在代理段上不同）。回滚前先 `diff` 那个 `.bak` 和线上现状，确认改的是你要改的。
-4. **每次部署必须记三样：`StartedAt` + 四个文件 md5 + 目标 sha。** sha 会因为历史重写作废，**md5 是唯一身份**：
+1. **部署只走 `scripts/deploy.sh`，一次都不例外。** 不走脚本的部署，事后必须补一份说明（改了什么、为什么绕、怎么验的），否则按未授权变更处理。实证动机：2026-12-19 23:40 之后至少 4 次上线没有留下「当时对应哪个 sha」的记录，其中一次连快照都没有。
+
+   **它的已知局限必须记住：脚本只同步 `KirikoBot/*`（`.py` / `templates/` / `static/` / `requirements.txt`），从不同步 `docker-compose.yml`。** compose 的任何变化（新增 `proxy` 服务、改 env、改挂载）都要**手动同步并单独记录**。这不是假设：服务器 compose 从 2026-11-14（`830d5e5` 删掉 `3085:3085` 端口映射）起就与仓库漂移，代理服务加进来时又漂了一次。
+2. **部署前先留痕：记 HEAD、确认干净树、群里发一行「要部署 `<sha>`」。** 三件事缺一不许动手。
+
+   ```
+   $ git rev-parse HEAD
+   $ git status --porcelain        # 只允许 ?? KirikoBot/stickers/ 这类被 ignore 的运行时数据
+   ```
+
+   从脏树拷代码上线，回滚时找不到回滚点。事后补报不算事前通知。
+3. **谁合并谁部署**：同一件事由同一个人做完，中间不换手——换手时上下文丢失，是今晚几次「线上有、仓库没有」的直接成因。部署完在同一行里留：`commit` / 快照路径 / `healthz` / 启动行 / 错误计数。
+4. **回滚以 `.bak` 为准，不以仓库为准。** 仓库与线上已经漂过一次（`docker-compose.yml`：线上改动前 `2dcfb0ce` → 现在 `dc77c930`）。回滚前先 `diff` 那个 `.bak` 和线上现状，确认改的是你要改的。
+5. **每次部署必须记三样：`StartedAt` + 四个文件 md5 + 目标 sha。** sha 会因为历史重写作废，**md5 是唯一身份**：
 
    ```
    $ docker inspect -f '{{.State.StartedAt}} {{.State.Health.Status}}' kirikobot
@@ -222,29 +231,25 @@ ssh … 'sha256sum /root/kirikobot/KirikoBot/main.py'
    $ # 本机同四个文件：git show origin/main:KirikoBot/<file> | md5sum | cut -c1-12
    ```
 
-   四个 md5 与目标 commit 逐个相同才算记完。**报状态前自己现取，不许引用上一轮的数**——今晚已经发生过两次「引用旧状态」（一次说线上还是旧 sha、一次说没动）。用文件哈希比对，不靠 commit 消息：
-   `git show <sha>:KirikoBot/main.py | sha256sum` vs `ssh … sha256sum /root/kirikobot/KirikoBot/main.py`。
-   只记「我部署了 main」是不够的——两边哈希对上才算记完。
-5. **代理有两套出口，回滚必须写明撤哪一套**：
-   - compose 里的 `proxy` 服务（容器名 `kirikobot2-proxy-1`，网络内 `proxy:7890`，无端口映射）——撤法是 compose 里删掉 `proxy` 服务；
-   - 宿主机 systemd `mihomo.service`（`/usr/local/bin/mihomo`，绑 `172.18.0.1:7890` + `127.0.0.1:9090`）——撤法是 `systemctl disable --now mihomo`。
-   两套都能出网；撤错等于没撤。长期只留一套，别留两条出口（出问题时分不清该看谁的日志）。
-7. **【自带到期日】在 provider PR（`AI_PROXY` + 显式 `proxies=`）合入并验证之前，禁止重建 `my-robot` 容器。**
-   原因：仓库 compose 里没有全局代理 env（`#118` 已删掉），重建会让 Google 调用静默失效，而 DeepSeek 直连看起来一切正常，症状是"只有某些功能不通"——这种洞没人会去查。
-   这段时间内**只允许 `docker compose restart my-robot`**；追加新 env 用 `restart` 就够（已实测，见第 0 节 ①）。
-   **本条在 provider PR 落地并验证后自动失效**，届时随该 PR 一起删除。
-6. **公网可达性不要在沙箱里判断**：沙箱里连任何地址都会「成功」，测出来的是假结论。判据只有两个——云控制台安全组，或从第三方机器 `nc -vz <ip> <port>`。
-7. **部署前必须记录 HEAD，且工作区必须是干净的。** `git rev-parse HEAD` + `git status --porcelain`（只允许 `?? KirikoBot/stickers/` 这类被 ignore 的运行时数据）。**从脏树拷代码上线，回滚时找不到回滚点**——这是硬条件，不是建议。
+   四个 md5 与目标 commit 逐个相同才算记完。**报状态前自己现取，不许引用上一轮的数**——今晚已经发生过两次「引用旧状态」。
+6. **对账只比文件内容，不报 commit sha 当结论**：历史被重写过，commit sha 会变，文件 sha256 不会。固定格式：本机 `git show <sha>:<file> | sha256sum` vs 线上 `sha256sum <file>`，逐个相等才叫「线上 = 该版本」。
+7. **改什么用什么命令，别混**：
+
+   - **改代码**（`KirikoBot/*.py`、`templates`、`static`、`requirements.txt`）→ `scripts/deploy.sh`（内部是 `docker compose restart`），不重建容器，不丢 `docker exec pip install` 装过的东西。
+   - **改 `docker-compose.yml`，或改 `.env` 里**已有变量**的值** → 必须 `docker compose up -d <service>` 让容器**重建**。`env_file` 只在创建容器时读一次，`restart` 不会重读。
+   - **`.env` 里新增变量** → `restart` 就够（2026-12-19 实测：`config.py` 的 `load_dotenv` 会在进程启动时把新变量读进 `os.environ`）。但**验证不能用 `printenv`**——它验的是另一个进程，看不到 `load_dotenv` 的结果；正确做法是 `docker exec kirikobot python -c "from config import Config; print(Config.XXX)"`。
+   - 两者都改 → 先 `deploy.sh` 同步代码，再 `up -d` 重建；重建前后各做一次快照。
 8. **禁止 `docker compose up -d --build`。** 理由是环境：2 核 1.6G 上构建慢且可能 OOM。**不是**「重建会丢依赖」——那条说法已作废（`numpy`/`scipy`/`edge_tts`/`tabulate` 在代码里 0 import 或只在待删的死代码里，丢了不影响启动）。
 9. **仓库的 `docker-compose.yml` 必须与线上行为等价。** 任何「仓库已改成新设计、代码/实现还没跟上」的差异必须在同一个 PR 里消除，不许跨 PR 挂着。反面教材：`#118` 删掉了 `my-robot` 的全局代理 env，而「调用层显式传 `proxies=`」当时全仓库零命中——按那份文件重建容器，Google 调用会静默失效，DeepSeek 却看起来一切正常。
-7. **改什么用什么命令，别混**：
-   - **改代码**（`KirikoBot/*.py`、`templates`、`static`、`requirements.txt`）→ `scripts/deploy.sh`（内部是 `docker compose restart`），不重建容器，不丢 `docker exec pip install` 装过的东西。
-   - **改 `docker-compose.yml` / `.env`** → 必须 `docker compose up -d <service>` 让容器**重建**。`env_file` 与 `environment` 只在创建容器时读一次，`restart` 不会重读——用 restart 会得到「文件里写了、容器里没有」。
-   - 两者都改 → 先 `deploy.sh` 同步代码，再 `up -d` 重建；重建前后各做一次快照。
-8. **仓库 compose 必须与线上行为等价**：不允许「仓库已经改成新设计、代码还没跟上」的差异跨 PR 挂着。要么同一次 PR 里补齐，要么把临时方案连同理由写进注释（例如当前 `my-robot` 的全局代理 env 就是临时方案，等调用层 `AI_PROXY` 落地再删）。
-9. **每次部署前先在群里留一行「要部署 <sha>」**，部署完再留一行结果（sha / 快照路径 / healthz / 启动行 / traceback 计数）。事后补报不算事前通知。
-10. **谁合并谁部署**：同一件事由同一个人做完，中间不换手——换手时上下文丢失，是今晚几次"线上有、仓库没有"的直接成因。
-11. **对账只比文件内容，不报 commit sha 当结论**：历史被重写过，commit sha 会变，文件 sha256 不会。固定格式：本机 `git show <sha>:<file> | sha256sum` vs 线上 `sha256sum <file>`，逐个相等才叫「线上 = 该版本」。
+10. **代理有两套出口，回滚必须写明撤哪一套**：
+    - compose 里的 `proxy` 服务（容器名 `kirikobot2-proxy-1`，网络内 `proxy:7890`，无端口映射）——撤法是 compose 里删掉 `proxy` 服务；
+    - 宿主机 systemd `mihomo.service`（`/usr/local/bin/mihomo`，绑 `172.18.0.1:7890` + `127.0.0.1:9090`）——撤法是 `systemctl disable --now mihomo`。
+
+    两套都能出网；撤错等于没撤。长期只留一套，别留两条出口（出问题时分不清该看谁的日志）。
+11. **公网可达性不要在沙箱里判断**：沙箱里连任何地址都会「成功」，测出来的是假结论。判据只有两个——云控制台安全组，或从第三方机器 `nc -vz <ip> <port>`。
+12. **【自带到期日】在 provider PR（`AI_PROXY` + 显式 `proxies=`）合入并验证之前，禁止重建 `my-robot` 容器。** 原因：仓库 compose 里没有全局代理 env（`#118` 已删掉），重建会让 Google 调用静默失效，而 DeepSeek 直连看起来一切正常，症状是「只有某些功能不通」——这种洞没人会去查。这段时间内追加新 env 用 `restart` 就够（见第 7 条）。**本条在 provider PR 落地并验证后自动失效**，届时随该 PR 一起删除。
+13. **合并权归发布工程师独占，合前先在群里发「合 #X 开始」。** 任何人看到 PR 绿了也不许点合并。原因不是权限，是**顺序**：`#120`、`#113`、`#117` 三次都是用户账号在别的会话被提前合掉，其中 `#117` 直接把「先拆 `50d664c` 再合」变成不可达。
+14. **改表结构的 PR 必须单独审、单独部署、单独回滚。** 加列这类改动不许混进功能 PR 的 squash 里，否则回滚粒度就没了。已经发生过的处理见第 11.1 条（`revert 11aa5e9`）。
 
 ## 8. 重建窗口：先验证再断网（顺序不能换）
 
