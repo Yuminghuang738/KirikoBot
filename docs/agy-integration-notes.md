@@ -3,8 +3,9 @@
 > 状态：**代码暂缓，结论留档**。agy 的 provider 代码先不写，等部署落点定了再说。
 >
 > 来源：2026-12-18 的本地打通实验（SDK `google-antigravity==0.1.24`，
-> manylinux wheel，解包在仓库外的 `.agwd/unpack/`，harness 二进制
-> `bin/localharness` 约 137 MB）。本文整理那轮的结论，供后续落地时对照。
+> manylinux wheel，解包在仓库根目录的 `.agwd/unpack/`——该目录走
+> `.git/info/exclude`，不进 git；harness 二进制 `bin/localharness` 约 137 MB）。
+> 本文整理那轮的结论，供后续落地时对照。
 >
 > 为什么暂缓：线上机器没有代理，Google 不可达；用户计划把整个项目迁到本地
 > 电脑，迁完之后 Google 可达，agy 才真正可用。所以这不是白做，是等落点。
