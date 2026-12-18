@@ -72,6 +72,18 @@ ANTIGRAVITY = Capabilities(
     supports_reasoning_effort=False,
 )
 
+# 主对话第一跳用的 Gemini（OpenAI 兼容端点）。它**不是** `AI_PROVIDER` 的取值，
+# 所以不进 `KNOWN`：主对话走它，后台调用仍然走 `AI_BASE_URL` 网关，两条链路的
+# 能力必须分开问。能力上是典型严格实现——没有 thinking 方言（给了会 400）、
+# 没有余额接口、不回传 reasoning_content，只认官方 reasoning_effort。
+GEMINI = Capabilities(
+    name="gemini",
+    supports_tools=True,
+    supports_balance=False,
+    supports_reasoning_passthrough=False,
+    supports_reasoning_effort=True,
+)
+
 # 默认/未知开关值都按 OpenAI 兼容 HTTP（deepseek）处理，和 ai_server 的回落一致。
 KNOWN: dict[str, Capabilities] = {
     "deepseek": DEEPSEEK,
