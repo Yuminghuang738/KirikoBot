@@ -256,6 +256,7 @@ class DatabaseManager:
                         source            TEXT DEFAULT '',
                         kind              TEXT DEFAULT 'chat',
                         model             TEXT DEFAULT '',
+                        provider          TEXT DEFAULT '',
                         group_id          TEXT DEFAULT '',
                         prompt_tokens     INTEGER DEFAULT 0,
                         completion_tokens INTEGER DEFAULT 0,
@@ -269,6 +270,14 @@ class DatabaseManager:
                         utc_weekday       INTEGER
                     )"""
                 )
+                # 老库补列：调用层换 provider 后要区分 deepseek / antigravity。
+                # 只加列不删，回滚代码后旧数据仍可读。
+                try:
+                    connect.execute(
+                        "ALTER TABLE ai_calls ADD COLUMN provider TEXT DEFAULT ''"
+                    )
+                except sqlite3.OperationalError:
+                    pass  # 列已存在
                 connect.execute(
                     "CREATE INDEX IF NOT EXISTS idx_ai_ts ON ai_calls(timestamp)"
                 )
@@ -1558,7 +1567,7 @@ class DatabaseManager:
 
     def record_ai_call(self, entry: dict[str, Any]) -> None:
         """Append one instrumented API call (see ai_metrics.record)."""
-        cols = ("source", "kind", "model", "group_id", "prompt_tokens",
+        cols = ("source", "kind", "model", "provider", "group_id", "prompt_tokens",
                 "completion_tokens", "reasoning_tokens", "cache_hit_tokens",
                 "cache_miss_tokens", "latency_ms", "success", "error",
                 "utc_hour", "utc_weekday")
