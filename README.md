@@ -171,7 +171,7 @@ QQ 客户端
 
 | 层 | 选型 |
 |---|---|
-| 模型 | `deepseek-flash`（DeepSeek V4.1 Flash，多模态；可用 `DEEPSEEK_MODEL` 覆盖） |
+| 模型 | `deepseek-flash`（DeepSeek V4.1 Flash，多模态；可用 `AI_MODEL` 覆盖，旧名 `DEEPSEEK_MODEL` 仍兼容） |
 | 语言 | Python 3.11（CI 同时测 3.11 / 3.12） |
 | Web | Flask 3 + waitress（16 线程） |
 | 数据 | SQLite（WAL），无外部数据库 |
@@ -204,7 +204,7 @@ $EDITOR KirikoBot/.env
 ROBOT_QQ="机器人 QQ 号"
 ONEBOT_API="http://llbot:3000"
 ONEBOT_TOKEN="OneBot 连接令牌"
-DEEPSEEK_TOKEN="你的 DeepSeek API Key"
+AI_API_KEY="你的 API Key（DeepSeek 或任意 OpenAI 兼容网关）"
 ```
 
 > 真实密钥只放在 `KirikoBot/.env`，这个文件已在 `.gitignore` 和部署保护名单里，不会进仓库。
@@ -266,8 +266,8 @@ scripts/rollback.sh --latest
 
 | 分组 | 变量 |
 |---|---|
-| 必填 | `ROBOT_QQ` `ONEBOT_API` `ONEBOT_TOKEN` `DEEPSEEK_TOKEN` |
-| 模型 | `DEEPSEEK_API` `DEEPSEEK_MODEL` `DEEPSEEK_REASONING_EFFORT` |
+| 必填 | `ROBOT_QQ` `ONEBOT_API` `ONEBOT_TOKEN` `AI_API_KEY` |
+| 模型 | `AI_BASE_URL` `AI_API_KEY` `AI_MODEL` `AI_REASONING_EFFORT`（旧名 `DEEPSEEK_*` 仍兼容，新名留空时回落） |
 | 人设补充 | `GROUP_ROLE` `PRIVATE_ROLE` `TAROT_ROLE`（从属于 `PERSONA`，冲突时以人设文件为准） |
 | 视觉/语音 | `VISION_ENABLED` `VISION_MODEL` `VOICE_ENABLED` `VOICE_DEFAULT_CHARACTER` |
 | AI 后端 | `AI_PROVIDER`（`deepseek` 默认 / `antigravity`）`GEMINI_API_KEY` `ANTIGRAVITY_MODEL` `ANTIGRAVITY_THINKING` `ANTIGRAVITY_TIMEOUT` `ANTIGRAVITY_MAX_MODEL_CALLS` `ANTIGRAVITY_MAX_TOOL_CALLS` `QUICK_CHAT_HOURLY_LIMIT` `ANTIGRAVITY_LOCK_WAIT` |

@@ -410,13 +410,13 @@ feat: 添加贴纸理解功能和自动分类
 
 ### 10.5 图像识别配置
 
-图像识别使用 DeepSeek V4.1 Flash（`deepseek-flash`）——该模型原生支持多模态，与聊天模型共用同一 API 地址、密钥和模型名（`DEEPSEEK_API` / `DEEPSEEK_TOKEN` / `DEEPSEEK_MODEL`），无需额外申请。
+图像识别使用 DeepSeek V4.1 Flash（`deepseek-flash`）——该模型原生支持多模态，与聊天模型共用同一 API 地址、密钥和模型名（`AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`，旧名 `DEEPSEEK_*` 仍兼容），无需额外申请。
 
 如需更换模型或关闭图像识别，可在 `.env` 中调整：
 ```ini
 # 关闭图像识别（回退为上下文推断）
 VISION_ENABLED="0"
-# 单独指定视觉模型（默认沿用 DEEPSEEK_MODEL，即 deepseek-flash）
+# 单独指定视觉模型（默认沿用 AI_MODEL，即 deepseek-flash）
 VISION_MODEL="deepseek-flash"
 ```
 
@@ -1125,7 +1125,7 @@ DeepSeek 的上下文缓存是**前缀缓存**，而 `tools` 块在序列化里�
 **验证方法**（改完提示词结构后跑一次）：
 
 ```python
-d = requests.post(Config.DEEPSEEK_API, json={..., "tools": tools, ...}).json()
+d = requests.post(Config.AI_BASE_URL, json={..., "tools": tools, ...}).json()
 print(d["usage"]["prompt_cache_hit_tokens"], d["usage"]["prompt_cache_miss_tokens"])
 ```
 
