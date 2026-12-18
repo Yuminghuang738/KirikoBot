@@ -18,6 +18,23 @@ from config import Config
 logger = logging.getLogger(__name__)
 
 
+def _resolve_chat_url(base: str | None) -> str:
+    """把 AI_BASE_URL 归一化成完整的 chat/completions 地址。
+
+    允许四种写法，换网关时不用教用户填哪一种：
+      https://api.deepseek.com                    → …/chat/completions
+      https://host/v1                             → …/v1/chat/completions
+      https://host/v1/chat/completions            → 原样
+      https://host/v1/                             → …/v1/chat/completions
+    """
+    url = (base or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if url.endswith("/chat/completions"):
+        return url
+    return f"{url}/chat/completions"
+
+
 def quick_chat(
     system_text: str,
     user_text: str,
@@ -71,7 +88,7 @@ def quick_chat(
     started = time.perf_counter()
     try:
         resp = requests.post(
-            Config.AI_BASE_URL,
+            _resolve_chat_url(Config.AI_BASE_URL),
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {Config.AI_API_KEY}",
@@ -238,7 +255,7 @@ class AiServer:
         try:
             logger.debug("DeepSeek request: %s", json.dumps(request_dict, ensure_ascii=False))
             response = session.post(
-                Config.AI_BASE_URL,
+                _resolve_chat_url(Config.AI_BASE_URL),
                 headers=headers,
                 data=json.dumps(request_dict),
                 timeout=Config.REQUEST_TIMEOUT,
@@ -400,7 +417,7 @@ class AiServer:
         try:
             logger.debug("Follow-up request: %s", json.dumps(request_dict, ensure_ascii=False))
             response = session.post(
-                Config.AI_BASE_URL,
+                _resolve_chat_url(Config.AI_BASE_URL),
                 headers=headers,
                 data=json.dumps(request_dict),
                 timeout=Config.REQUEST_TIMEOUT,
@@ -525,7 +542,7 @@ class AiServer:
         started = time.perf_counter()
         try:
             resp = session.post(
-                Config.AI_BASE_URL,
+                _resolve_chat_url(Config.AI_BASE_URL),
                 headers={
                     "Content-Type": "application/json",
                     "Authorization": f"Bearer {Config.AI_API_KEY}",

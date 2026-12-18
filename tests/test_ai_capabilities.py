@@ -349,3 +349,29 @@ def test_unknown_provider_never_receives_a_vendor_private_thinking_field(monkeyp
     ai_server.quick_chat("sys", "user", thinking=False)
 
     assert "thinking" not in seen["payload"]
+
+
+# ── 通用 OpenAI 兼容档 ────────────────────────────────────
+
+def test_openai_tier_is_declared():
+    caps = ai_capabilities.for_provider("openai")
+    assert caps.name == "openai"
+    assert caps.supports_tools is True
+    assert caps.supports_vision is True
+    # 别家的余额接口形态各异，默认不假设支持
+    assert caps.supports_balance is False
+    # 不回传 reasoning_content：严格实现会 400
+    assert caps.supports_reasoning_passthrough is False
+
+
+def test_openai_tier_never_sends_a_reasoning_off_value():
+    """不认 `"none"` 的网关什么都不发——发错值只会静默按默认档跑。"""
+    caps = ai_capabilities.for_provider("openai")
+    assert caps.reasoning_off_value is None
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
+
+
+def test_openai_tier_still_sends_an_effort_when_thinking_is_wanted(monkeypatch):
+    monkeypatch.setattr(Config, "AI_REASONING_EFFORT", "medium")
+    caps = ai_capabilities.for_provider("openai")
+    assert ai_capabilities.reasoning_param(True, caps=caps) == {"reasoning_effort": "medium"}

@@ -79,12 +79,13 @@ class WebSearch:
 
     @staticmethod
     def _base_url() -> str:
-        """从 DEEPSEEK_API 推出 API 根地址。
+        """API 根地址：优先 SEARCH_API_URL，否则从 AI_BASE_URL 剥出来。
 
         .env 里通常写的是完整的 chat/completions 地址，这里把它剥成根，
         这样换自建代理/网关时只需要改一个变量。
         """
-        api = (Config.DEEPSEEK_API or "https://api.deepseek.com").strip()
+        api = (Config.SEARCH_API_URL or Config.AI_BASE_URL
+               or "https://api.deepseek.com").strip()
         # 长的先剥："/chat/completions" 是 "/v1/chat/completions" 的后缀，
         # 顺序反了会只剥掉后半截，留下 "/v1"，拼出来变成 /v1/v1/tools/search
         for suffix in ("/v1/chat/completions", "/chat/completions"):
@@ -99,7 +100,7 @@ class WebSearch:
 
     @staticmethod
     def _token() -> str | None:
-        token = (Config.DEEPSEEK_TOKEN or "").strip()
+        token = (Config.SEARCH_API_KEY or "").strip()
         return token or None
 
     # ── 对外接口 ─────────────────────────────────────────
@@ -143,7 +144,7 @@ class WebSearch:
         token = self._token()
         if not token:
             self.last_reason = "auth"
-            logger.warning("联网搜索没有配置 DEEPSEEK_TOKEN")
+            logger.warning("联网搜索没有配置 SEARCH_API_KEY / DEEPSEEK_TOKEN")
             return []
 
         # 不取正文（need_content=False），只用 summary：summary 本来就是给模型读的

@@ -52,6 +52,19 @@ DEEPSEEK = Capabilities(
     supports_reasoning_effort=True,
 )
 
+# 通用 OpenAI 兼容档：任何按 OpenAI 协议实现、但不是 DeepSeek 的网关。
+# 保守声明——不回传 reasoning_content（严格实现会 400）、不发「关思考」的
+# 具体值（各家认的字面量不一样，发错不会报错、只会静默按默认档跑）。
+OPENAI_COMPAT = Capabilities(
+    name="openai",
+    supports_tools=True,
+    supports_vision=True,
+    supports_balance=False,
+    supports_reasoning_passthrough=False,
+    reasoning_off_value=None,
+    supports_reasoning_effort=True,
+)
+
 ANTIGRAVITY = Capabilities(
     name="antigravity",
     supports_tools=True,
@@ -67,6 +80,7 @@ ANTIGRAVITY = Capabilities(
 KNOWN: dict[str, Capabilities] = {
     "deepseek": DEEPSEEK,
     "antigravity": ANTIGRAVITY,
+    "openai": OPENAI_COMPAT,
 }
 
 

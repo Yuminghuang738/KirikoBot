@@ -304,3 +304,25 @@ def test_download_audio_error_returns_none(monkeypatch):
         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")),
     )
     assert MusicService().download_audio("http://x/a.mp3", 4) is None
+
+
+# ── 余额接口可以单独配地址/密钥（换别家时不必改代码）──────────────
+
+def test_balance_uses_its_own_endpoint(monkeypatch):
+    """余额走 BALANCE_API_URL / BALANCE_API_KEY，不跟对话那条绑死。"""
+    captured = {}
+
+    class _Session:
+        def get(self, url, headers=None, timeout=None):
+            captured["url"] = url
+            captured["auth"] = (headers or {}).get("Authorization")
+            return FakeResponse({"balance_infos": []})
+
+    monkeypatch.setattr(Config, "BALANCE_API_URL", "https://gw.example/balance")
+    monkeypatch.setattr(Config, "BALANCE_API_KEY", "balance-key")
+    _use_balance_session(monkeypatch, _Session())
+
+    BalanceService().get_balance()
+
+    assert captured["url"] == "https://gw.example/balance"
+    assert captured["auth"] == "Bearer balance-key"

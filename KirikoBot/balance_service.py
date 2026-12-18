@@ -33,13 +33,13 @@ class BalanceService:
         """Query DeepSeek balance. Returns dict with balance info or error."""
         headers = {
             "Accept": "application/json",
-            "Authorization": f"Bearer {Config.DEEPSEEK_TOKEN}",
+            "Authorization": f"Bearer {Config.BALANCE_API_KEY}",
         }
 
         session = self._create_session()
         try:
             r = session.get(
-                "https://api.deepseek.com/user/balance",
+                Config.BALANCE_API_URL,
                 headers=headers,
                 timeout=self.TIMEOUT,
             )

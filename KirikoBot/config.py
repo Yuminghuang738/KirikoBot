@@ -76,6 +76,27 @@ class Config:
         or "low"
     )
 
+    # ── 联网搜索（可选独立配置）──────────────────────
+    # 默认沿用 DeepSeek 的搜索接口；SEARCH_API_URL 单独配了就优先用。这样哪天
+    # 对话层换成别家（通义 / 月之暗面 / 智谱），搜索不会跟着一起坏。
+    # 密钥回退链：SEARCH_API_KEY → DEEPSEEK_TOKEN → AI_API_KEY。
+    SEARCH_API_URL: Final[str] = (os.getenv("SEARCH_API_URL") or "").strip()
+    SEARCH_API_KEY: Final[str | None] = (
+        os.getenv("SEARCH_API_KEY")
+        or os.getenv("DEEPSEEK_TOKEN")
+        or os.getenv("AI_API_KEY")
+    )
+    # 余额查询同理：换别家时余额接口通常不一样，独立配一个地址就不必改代码。
+    # 密钥回退链同上。
+    BALANCE_API_URL: Final[str] = (
+        os.getenv("BALANCE_API_URL") or "https://api.deepseek.com/user/balance"
+    ).strip()
+    BALANCE_API_KEY: Final[str | None] = (
+        os.getenv("BALANCE_API_KEY")
+        or os.getenv("DEEPSEEK_TOKEN")
+        or os.getenv("AI_API_KEY")
+    )
+
     # ── 旧变量名（deprecated，只读别名）────────────────
     # 值永远等于上面四项。留着的唯一原因是仓库里还有调用方没迁完
     # （balance_service / web_search / dsh_client）；新代码一律用 AI_*。

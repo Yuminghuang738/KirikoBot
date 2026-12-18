@@ -8,8 +8,9 @@ import pytest
 import requests
 from requests.adapters import HTTPAdapter
 
+import ai_capabilities
 import ai_server
-from ai_server import AiServer, quick_chat
+from ai_server import AiServer, _resolve_chat_url, quick_chat
 from config import Config
 
 
@@ -456,8 +457,17 @@ def _capture_wire(monkeypatch, *, fail=False):
 
 
 def _assert_thinking_off(captured):
+    """后台调用必须显式关思考，且只有一种表达方式。
+
+    DeepSeek 认 `"none"`；不认这个字面量的厂商（openai 通用档）什么都不发，
+    因为发错值不会报错，只会静默按默认档跑——比不发更危险。
+    """
     assert "thinking" not in captured["json"], "厂商私有的 thinking 字段不该再下发"
-    assert captured["json"]["reasoning_effort"] == "none", "后台调用必须显式关思考"
+    if ai_capabilities.current().reasoning_off_value is None:
+        assert "reasoning_effort" not in captured["json"], "这家没有可靠的关闭值，必须整个省略"
+    else:
+        assert captured["json"]["reasoning_effort"] == ai_capabilities.current().reasoning_off_value, \
+            "后台调用必须显式关思考"
 
 
 def test_judge_call_disables_thinking(monkeypatch):
@@ -483,6 +493,27 @@ def test_profile_call_disables_thinking(monkeypatch):
             return 30
 
     ProfileService()._do_analyze(_Db(), "u1", "小明")
+
+    _assert_thinking_off(captured)
+
+
+def test_memory_extraction_call_disables_thinking(monkeypatch):
+    """记忆抽取走的是 profile 的另一条路径（source="memory"），单独钉一次。"""
+    from profile_service import ProfileService
+
+    captured = _capture_wire(monkeypatch)
+
+    class _Db:
+        def fetch_data(self, sql, params=None):
+            return [("user", "我叫小明", "2026-01-01 00:00")]
+
+        def get_latest_summary_any_scope(self, scope):
+            return None
+
+        def set_app_state(self, *a, **k):
+            return None
+
+    ProfileService().extract_memories(_Db(), "u1", "小明")
 
     _assert_thinking_off(captured)
 
@@ -541,3 +572,20 @@ def test_tools_sent_when_backend_supports_them(use_session):
     body = json.loads(session.calls[0][1]["data"])
     assert body["tools"] == tools
     assert body["tool_choice"] == "auto"
+
+
+# ── AI_BASE_URL 归一化：换网关时不用教用户填哪种写法 ──────────────
+
+@pytest.mark.parametrize("raw, expected", [
+    ("https://api.deepseek.com", "https://api.deepseek.com/chat/completions"),
+    ("https://host/v1", "https://host/v1/chat/completions"),
+    ("https://host/v1/chat/completions", "https://host/v1/chat/completions"),
+    ("https://host/v1/", "https://host/v1/chat/completions"),
+])
+def test_chat_url_normalisation(raw, expected):
+    assert _resolve_chat_url(raw) == expected
+
+
+def test_chat_url_normalisation_keeps_a_custom_path():
+    assert _resolve_chat_url("https://gw.example/openai") == \
+        "https://gw.example/openai/chat/completions"
