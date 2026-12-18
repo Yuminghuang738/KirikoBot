@@ -470,3 +470,31 @@ def test_balance_visibility_still_follows_the_provider(monkeypatch):
 
     assert ai_capabilities.tool_allowed("web_search") is True
     assert ai_capabilities.tool_allowed("check_balance") is False
+
+
+# ── 按实际落点推导：名字叫 deepseek、地址已指向别家网关 ───────────
+
+def test_base_url_pointing_elsewhere_degrades_deepseek_capabilities(monkeypatch):
+    """`AI_PROVIDER` 不设（默认 deepseek）、地址却指向别家网关时，不能沿用
+    DeepSeek 的能力：余额接口是它家私有的，`check_balance` 会拿 A 家的 key
+    去查 B 家的余额，给用户看假数据。"""
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    _fake_available(monkeypatch, False)
+    monkeypatch.setattr(Config, "AI_BASE_URL", "https://openrouter.ai/api/v1/chat/completions")
+
+    caps = ai_capabilities.current()
+    assert caps.name == "openai"
+    assert caps.supports_balance is False
+    assert ai_capabilities.tool_allowed("check_balance") is False
+    assert ai_capabilities.reasoning_param(False) == {}
+
+
+def test_default_deepseek_endpoint_keeps_deepseek_capabilities(monkeypatch):
+    monkeypatch.setattr(Config, "AI_PROVIDER", "deepseek")
+    _fake_available(monkeypatch, False)
+    monkeypatch.setattr(Config, "AI_BASE_URL", "https://api.deepseek.com/chat/completions")
+
+    caps = ai_capabilities.current()
+    assert caps.name == "deepseek"
+    assert caps.supports_balance is True
+    assert caps.reasoning_off_value == "none"
