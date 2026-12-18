@@ -290,3 +290,58 @@ ssh … 'sha256sum /root/kirikobot/KirikoBot/main.py'
 | 单条消息 CPU（粗估） | **≈0.52 s CPU/条** | 6.8 ÷ 13 |
 
 口径说明：这是**粗估**——CPU 时间里包含定时任务、judge、记忆维护等后台开销，不是纯消息处理成本。将来比较时用同一套取法（同一条 `awk`、同一条 `grep`），**改口径就没有可比性**。
+
+## 11. 2026-12-19 之后补的五条（都有具体归属，不是原则）
+
+### 11.1 表结构改动的回滚点是**单 commit revert**，不是整块回滚
+
+`provider` / `model` 两列（`ALTER TABLE history ADD COLUMN`）随 `#117` 的 squash 进了 main，但它原本是一个独立竖切。为保住回滚粒度，同一内容的隔离提交是 **`11aa5e9`**（分支 `feat/replay-provider-model`）。
+
+要撤这两列时：
+
+```
+git revert 11aa5e9            # 只动那 5 个文件，+10/−106，落地干净
+```
+
+**不要** `git revert 533044a`（那是整个 #117 的 600 行）。验证方法：`git diff 11aa5e9 533044a -- <那 5 个文件>` 应为空；revert 后这 5 个文件应与 `f54c5a8` 完全相同。
+
+### 11.2 `AI_PROVIDER` 必须**显式**写，不靠地址推断
+
+`#117` 的 `current()` 只看 `AI_PROVIDER` 名字，不看 `AI_BASE_URL`。所以「不设 `AI_PROVIDER`（默认 deepseek）+ `AI_BASE_URL` 指别家网关」会保留 `DEEPSEEK.supports_balance=True`，`check_balance` 被下发给模型，而余额打的是 DeepSeek 自己的接口 —— 面板出现「对话在 A 家、余额是 B 家」的假数据。
+
+**规矩**：`.env` 里显式写 `AI_PROVIDER=openai`（或 `deepseek` / `antigravity`），与 `AI_BASE_URL` 指向的那家一致。`#125` 合入后地址推断会兜住这种情况，但显式写仍然优先——它能被 `grep` 到，推断不能。
+
+### 11.3 免费档额度是**每日**额度，恢复靠改 `.env` 不靠改代码
+
+实测（2026-12-19 01:3x，容器内真 key、走 `proxy:7890`）：
+
+```
+gemini-4-helium        → 429 QuotaFailure: "per day limit exceeded on Free Tier"
+gemini-flash-latest    → 503 高负载
+gemini-2.5-flash       → 404 已对新用户下线
+gemini-3-flash-preview → 200，带工具连打 3 次全成功，2.61/2.73/3.24s（p50 2.73s）
+```
+
+`helium` 不是名字写错，是**当日免费额度耗尽**，按 Pacific 午夜重置（北京时间约 16:00）。所以：
+
+- `GEMINI_MODEL` 走 `.env`，**不要写死在代码里**
+- 额度恢复后：改 `.env` 的 `GEMINI_MODEL` → `restart` 即可，**不改代码、不重建镜像**
+- 主对话链路可用模型 p50 **2.73s**，比兜底网关（1.0–1.9s）慢；这是已知取舍，不是故障
+
+### 11.4 ssh 报 `Bad owner or permissions` 的解法（不用 root）
+
+`/etc/ssh/ssh_config.d/*` 属主是 `nobody:nobody` 时，所有 `git fetch/push` 都会报 `Bad owner or permissions on /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf`。根因在系统配置，但**不需要 root 修**：
+
+```
+git config --local core.sshCommand 'ssh -F ~/.ssh/config'
+```
+
+设一次，该仓库所有 worktree 裸跑 `git fetch` / `git push` 都不再报错（git 自己做 ssh 时跳过系统配置）。`~/.gitconfig` 设全局更省事，但若该文件只读就只能用 repo 级。
+
+要真修系统文件得 root：`chown -R root:root /etc/ssh/ssh_config.d && chmod 644 /etc/ssh/ssh_config.d/*.conf`。
+
+### 11.5 合并权归发布工程师独占，合前先在群里发「合 #X 开始」
+
+**任何 PR 合并前，执行者必须先在群里发一行「合 #X 开始」。** 其他人（含主 Bot 的其他会话）看到 PR 绿了也不许点合并。
+
+原因不是权限，是**顺序**：`#120`、`#113`、`#117` 三次都是用户账号在别的会话被提前合掉，其中 `#117` 直接把「先拆 `50d664c` 再合」这个顺序要求变成不可达（拆的时候主分支已经含它，新 PR 的 diff 为空）。合并队列只有在**单一执行者**手里才成立。
