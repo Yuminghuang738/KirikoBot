@@ -366,14 +366,23 @@ def test_openai_tier_is_declared():
     assert caps.supports_reasoning_passthrough is False
 
 
-def test_openai_tier_sends_the_measured_reasoning_off_value():
-    """通用档发**实测过**的关值 `none`，不是什么都不发。
+def test_openai_compat_off_value_comes_from_config(monkeypatch):
+    """通用档的「关思考」取值由 `AI_REASONING_OFF_VALUE` 决定，不是常量。
 
-    这条原来断言「不发任何字段」，线上证明那是错的：网关的思考会吃光
-    `max_tokens`，200 + 空 content + success=1，摘要静默丢内容。
-    已在本项目网关实测 `none` → 2.21s / reasoning_tokens=0；第三方严格实现未验证。
+    两种都要钉住：
+    - 没配（默认）→ 省略字段，落到服务端默认档（对未知网关唯一安全的默认）
+    - 配了实测值（本项目网关是 "none"）→ 真的关掉
+
+    把 "none" 写死进通用档是拿一台机器的实测去赌所有未来网关，失败形态是 400
+    或静默降级，两种都难查。`DEEPSEEK` 那条保持字面量，因为那是官方确认过的值。
     """
-    caps = ai_capabilities.for_provider("openai")
+    monkeypatch.setattr(Config, "AI_REASONING_OFF_VALUE", "")
+    caps = ai_capabilities._openai_compat()
+    assert caps.reasoning_off_value is None
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
+
+    monkeypatch.setattr(Config, "AI_REASONING_OFF_VALUE", "none")
+    caps = ai_capabilities._openai_compat()
     assert caps.reasoning_off_value == "none"
     assert ai_capabilities.reasoning_param(False, caps=caps) == {"reasoning_effort": "none"}
 
@@ -398,9 +407,9 @@ def test_switching_to_openai_selects_the_generic_tier(monkeypatch):
     assert caps.name == "openai"
     assert ai_capabilities.active_provider_name() == "openai"
     assert caps.supports_balance is False
-    # 关思考发实测过的 "none"（见 test_openai_tier_sends_the_measured_reasoning_off_value）
-    assert caps.reasoning_off_value == "none"
-    assert ai_capabilities.reasoning_param(False, caps=caps) == {"reasoning_effort": "none"}
+    # 默认不声明关值 → 省略字段（要发 "none" 得配 AI_REASONING_OFF_VALUE）
+    assert caps.reasoning_off_value is None
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
 
 
 def test_switching_back_to_deepseek_still_uses_the_deepseek_tier(monkeypatch):
@@ -492,8 +501,8 @@ def test_base_url_pointing_elsewhere_degrades_deepseek_capabilities(monkeypatch)
     assert caps.name == "openai"
     assert caps.supports_balance is False
     assert ai_capabilities.tool_allowed("check_balance") is False
-    # 退到通用档后仍然要**真的关掉思考**，否则后台调用会白烧思考 token
-    assert ai_capabilities.reasoning_param(False) == {"reasoning_effort": "none"}
+    # 退到通用档：默认不声明关值，要真的关思考靠 AI_REASONING_OFF_VALUE
+    assert ai_capabilities.reasoning_param(False) == {}
 
 
 def test_default_deepseek_endpoint_keeps_deepseek_capabilities(monkeypatch):
@@ -598,7 +607,7 @@ def test_background_caps_follow_the_base_url_not_the_switch(monkeypatch):
     assert caps is ai_capabilities.OPENAI_COMPAT
     assert caps.supports_reasoning_passthrough is False
     assert caps.supports_balance is False
-    assert ai_capabilities.reasoning_param(False, caps=caps) == {"reasoning_effort": "none"}
+    assert ai_capabilities.reasoning_param(False, caps=caps) == {}
 
     monkeypatch.setattr(
         Config, "AI_BASE_URL",
@@ -606,14 +615,3 @@ def test_background_caps_follow_the_base_url_not_the_switch(monkeypatch):
     )
     assert ai_capabilities.background_caps() is ai_capabilities.DEEPSEEK
 
-
-def test_openai_compat_really_turns_thinking_off():
-    """通用兼容档必须有一个**实测过的**关闭值。
-
-    给 `None`（什么都不发）不是保守，是把控制权交给对面默认档：线上网关的思考
-    会吃掉 `max_tokens` 预算，200 返回空 content，摘要就这样静默丢了两轮。
-    """
-    assert ai_capabilities.OPENAI_COMPAT.reasoning_off_value == "none"
-    assert ai_capabilities.reasoning_param(
-        False, caps=ai_capabilities.OPENAI_COMPAT,
-    ) == {"reasoning_effort": "none"}

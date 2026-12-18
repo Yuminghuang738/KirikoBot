@@ -53,19 +53,30 @@ DEEPSEEK = Capabilities(
 # 通用 OpenAI 兼容档：任何按 OpenAI 协议实现、但不是 DeepSeek 的网关。
 # 保守声明——不回传 reasoning_content（严格实现会 400）、不发「关思考」的
 # 具体值（各家认的字面量不一样，发错不会报错、只会静默按默认档跑）。
-OPENAI_COMPAT = Capabilities(
-    name="openai",
-    supports_tools=True,
-    supports_balance=False,
-    supports_reasoning_passthrough=False,
-    # 已在本项目的国内网关（gpt 兼容档）实测：`reasoning_effort: "none"` → 200 /
-    # 2.21s / reasoning_tokens=0 / 17 completion token；什么都不发是 3.26s /
-    # reasoning 57。**第三方严格实现未验证**——给 None 的代价更明确：思考会吃掉
-    # `max_tokens` 预算，200 + 空 content + success=1，静默丢内容（摘要就这样丢了两轮）。
-    # 换句话说"不发"不是保守，是把控制权交给对面默认档；发一个实测过的关值才是。
-    reasoning_off_value="none",
-    supports_reasoning_effort=True,
-)
+def _openai_compat() -> Capabilities:
+    """通用 OpenAI 兼容档的能力声明。
+
+    「关思考」发什么由 `AI_REASONING_OFF_VALUE` 决定，**不是常量**：
+    - 没配（默认）→ `None` → 整个字段省略，落到服务端默认档。对未知网关这是唯一
+      安全的默认，代价是对方可能开思考（本项目网关就因此把 `max_tokens` 烧光、
+      200 返回空 content）。
+    - 配成本机实测过的值（本项目网关是 "none"）→ 真的关掉。
+
+    为什么不在模块级常量里写死：`OPENAI_COMPAT` 的语义是「任何非 DeepSeek 的
+    OpenAI 兼容网关」，拿一台机器的实测去赌所有未来接入的网关，失败形态是 400
+    或静默降级，两种都难查。工厂函数也让这条表达式只有一个来源、可被测试直接驱动。
+    """
+    return Capabilities(
+        name="openai",
+        supports_tools=True,
+        supports_balance=False,
+        supports_reasoning_passthrough=False,
+        reasoning_off_value=Config.AI_REASONING_OFF_VALUE or None,
+        supports_reasoning_effort=True,
+    )
+
+
+OPENAI_COMPAT = _openai_compat()
 
 ANTIGRAVITY = Capabilities(
     name="antigravity",
