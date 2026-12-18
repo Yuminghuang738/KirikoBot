@@ -287,11 +287,16 @@ class TestSynthesisSpeed:
         assert "年份必须写用户消息里「当前时间」的那一年" in src
 
 
-    def test_it_falls_back_to_the_chat_endpoint_when_unset(self, monkeypatch):
-        """没单独配 SEARCH_API_URL 时，沿用对话那条地址推出的根。"""
+    def test_search_does_not_follow_the_chat_endpoint(self, monkeypatch):
+        """`AI_BASE_URL` 指到别家时，搜索仍打 DeepSeek 的地址。
+
+        对话地址和搜索地址是两件事：换一家对话后端不代表它也有
+        `/v1/tools/search`。跟着走会静默打到不存在的接口，表面有回复、
+        实际搜的是别家——正是这个 PR 要消灭的失败模式。
+        """
         monkeypatch.setattr(web_search.Config, "SEARCH_API_URL", "", raising=False)
         monkeypatch.setattr(
             web_search.Config, "AI_BASE_URL",
-            "https://api.deepseek.com/v1/chat/completions", raising=False,
+            "https://other-vendor.example/v1/chat/completions", raising=False,
         )
         assert WebSearch.search_url() == "https://api.deepseek.com/v1/tools/search"
