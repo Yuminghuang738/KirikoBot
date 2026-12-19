@@ -42,6 +42,7 @@
 | — | R21 | 语音/成本下线后的提示词清理（§A/§C 完成；§B 搜索保留，已取消） | — | 小 | 已完成 / 已取消（`#111`；搜索不动） |
 | — | R22 | 面板 `innerHTML` 转义纪律无自动化守护，唯一覆盖随 DSH 前端删除消失 | P2 | 小 | 待采纳 |
 | — | R23 | Go 重写主逻辑评估：DSH 先砍，Go 边际 ~460MB 镜像 / 50–80MB 内存，并发无瓶颈 | — | 大 | 评估完成：暂缓，先做 R20 + 依赖瘦身 |
+| — | R24 | 摘要重试是常态路径：95% 的摘要事件发两次调用，成本一直算少了 | P2 | 小 | 已修一半（#131）；剩余两项暂缓，等线上 `summary_retry` 比例 |
 
 ---
 
@@ -670,6 +671,42 @@
 4. 真要重写：先写行为契约（工具/分段/落库/文案），测试从契约生成，不从 Python 单测翻译；否则会把踩过的坑再踩一遍。
 
 **风险**：把 R20 的收益误记成 Go；用 2.84GB 做基线谈边际；忽略 Antigravity 的 Python 依赖；影子双写污染好感度/提醒。
+
+---
+
+### R24 · 摘要重试是常态路径：95% 的摘要事件发两次模型调用
+
+**状态**：已修一半（#131：关思考改成配置驱动 + 重试记 `summary_retry`）；剩余两项暂缓，等线上 `summary_retry` 实际比例 · **成本**：小
+
+> 编号 R21–R23 已由 `#122`（已合并）占用，本条顺延。
+
+**证据**（本地 `robot.db` 只读副本，`ai_calls` 22,677 条，2026-09-11 → 12-18）
+- 按 15 秒聚类 1,095 条 `source='summary'` 调用：**1 次 = 21 组、2 次 = 526 组（95%）、3 次 = 6 组、4 次 = 1 组**。
+- 每组两条的形态：间隔 2–3 秒，各 `completion_tokens` 550–620、`reasoning_tokens=0`——**两条都是有内容的成功摘要**，不是「失败后重试」。
+- 代码路径：`main.py:841` `_schedule_memory_summary`（一轮只挂一次）→ `memory_service.py:489 maybe_summarize` → `:504 _maybe_summarize_locked` → `:528 generate_summary`。后者最多调三次 `_summarize_once`（`:214`，`quick_chat(..., source="summary")` `:222-229`）：空响应重试 `:243-249`、缺关键词重试 `:255-262`。
+- 为什么几乎必然触发：`_missing_requirements`（`:192-211`）一次查五类（日期 / 约定 / 未完成话题 / 人名 / 专有名词），24 条消息压进 500 字，五类**几乎必然**掉一类 → 第一次的输出被丢弃重写。
+- 上线后（`AI_BASE_URL` 指网关）形态变坏：23 次 `summary` 里 **14 次（61%）`completion=800 且 `reasoning=800`**，即思考烧光 `max_tokens`、content 为空、再重试再空，那一轮摘要直接丢失而 `success=1`；部署前 1,101 次同口径 **0 次**、最大 `reasoning_tokens=0`。
+
+**影响面**
+- 摘要成本一直按「一次」估算，实际是两次：AI 时间 ×2、输出 token ×2；`ai_calls` 里也无法区分「一次摘要事件发两次」和「真的生成了两次摘要」。
+- 与 #131 的关系：`AI_REASONING_OFF_VALUE=none` 之后每次调用更快且不再吐空，但**两次调用这个基数还在**。
+
+**已做 / 待做**
+- 已做（#131）：`_summarize_once` 增加 `source` 参数，两处重试记 `source="summary_retry"`；`OPENAI_COMPAT` 的关思考值改为 `AI_REASONING_OFF_VALUE` 配置驱动。
+- 待做（各自单独上，别和修复叠一次）：① `MEMORY_SUMMARY_MAX_CHARS` 500 → 700（纯配置，代价是每条摘要多 ~200 输出 token）；② 重试条件收窄成「日期 / 人名 / 未完成话题」，普通专有名词不触发（会改摘要内容质量，要真实样本对比）。
+
+**验收标准**
+- 部署 `AI_REASONING_OFF_VALUE=none` 后观察一天：`summary` 不再出现 `completion_tokens = max_tokens 且 reasoning_tokens 高`。
+- 量 `select source, count(*) from ai_calls where source like 'summary%'`：`summary_retry / summary` 的比例；若仍 >30%，再上一个待做项，且单独测量前后差异。
+- 摘要在同一 chunk 上仍能覆盖关键信息（人工抽样 20 条，对比 R19 的样本集）。
+
+**风险**
+- 500 → 700 字：每条摘要输出 token 增加，长期记忆注入的 token 也变大（`load_context` 每次带摘要）。
+- 收窄重试条件：丢失细节，摘要质量下降，需要真实样本对比，不能凭感觉改。
+
+**不做**
+- 不把两次调用合并成一次（第一次的输出本来就会被覆盖，要砍的是「为什么掉内容」，不是重试本身）。
+- 不改 `MEMORY_RAW_MESSAGES=24` 的触发阈值。
 
 ## 1. 决策记录（采纳 / 否决 / 暂缓）
 
